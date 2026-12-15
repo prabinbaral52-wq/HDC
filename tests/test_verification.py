@@ -1517,3 +1517,33 @@ def test_component_model_immutability_after_construction() -> None:
 
     with pytest.raises((AttributeError, TypeError)):
         comp.ref_des = "U_MUTATED"  # type: ignore[misc]
+
+
+def test_missing_operating_limit_lookup() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_MISSING_LIMIT",
+        parameters=(
+            ComponentParameter(
+                "v_bus",
+                Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_bus_max",
+                maximum=Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    try:
+        verdict = verify_operating_limit(comp, "v_bus", "nonexistent_limit")
+    except (KeyError, ValueError):
+        pass
+    else:
+        assert verdict.status is EpistemicStatus.NOT_MODELED
