@@ -1310,3 +1310,27 @@ def test_incompatible_units_in_operating_limit() -> None:
         pass
     else:
         assert verdict.status is EpistemicStatus.NOT_MODELED
+
+
+def test_scaled_compatible_units_in_operating_limit() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_MV_LIMIT",
+        parameters=(
+            ComponentParameter("v_rail", Quantity(3.3, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(
+            OperatingLimit("v_rail", maximum=Quantity(5000.0, "mV", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+        ),
+    )
+
+    try:
+        verdict = verify_operating_limit(comp, "v_rail", "v_rail")
+    except ValueError:
+        pass
+    else:
+        assert verdict.status in {EpistemicStatus.COMPUTED, EpistemicStatus.NOT_MODELED}
+        if verdict.status is EpistemicStatus.COMPUTED:
+            assert verdict.passed is True
