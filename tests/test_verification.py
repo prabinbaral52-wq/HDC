@@ -1396,3 +1396,44 @@ def test_tolerance_and_uncertainty_near_limit_boundary() -> None:
     }
     assert verdict_1.status is verdict_2.status
     assert verdict_1 == verdict_2
+
+
+def test_evidence_bundle_provenance_determinism() -> None:
+    import hashlib
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    def make_model(max_val: float) -> ComponentModel:
+        return ComponentModel(
+            ref_des="U_PROV_1",
+            parameters=(
+                ComponentParameter(
+                    "v_bus",
+                    Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+            operating_limits=(
+                OperatingLimit(
+                    "v_bus",
+                    maximum=Quantity(max_val, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+        )
+
+    v_a1 = verify_operating_limit(make_model(5.0), "v_bus", "v_bus")
+    v_a2 = verify_operating_limit(make_model(5.0), "v_bus", "v_bus")
+    v_b = verify_operating_limit(make_model(2.5), "v_bus", "v_bus")
+
+    assert v_a1 == v_a2
+    assert v_a1.status is EpistemicStatus.COMPUTED
+    assert v_b.status is EpistemicStatus.VIOLATION
+
+    digest_a1 = hashlib.sha256(repr(v_a1).encode("utf-8")).hexdigest()
+    digest_a2 = hashlib.sha256(repr(v_a2).encode("utf-8")).hexdigest()
+    digest_b = hashlib.sha256(repr(v_b).encode("utf-8")).hexdigest()
+
+    assert digest_a1 == digest_a2
+    assert len(digest_a1) == 64
+    assert digest_a1 != digest_b
