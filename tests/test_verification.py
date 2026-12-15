@@ -1609,3 +1609,33 @@ def test_end_to_end_evidence_bundle_provenance() -> None:
     assert digest_1 == digest_2
     assert len(digest_1) == 64
     assert digest_1 != digest_changed
+
+
+def test_incompatible_parameter_and_limit_units() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_UNIT_MISMATCH",
+        parameters=(
+            ComponentParameter(
+                "v_bus",
+                Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_bus",
+                maximum=Quantity(5.0, "A", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    try:
+        verdict = verify_operating_limit(comp, "v_bus", "v_bus")
+    except (ValueError, TypeError):
+        pass
+    else:
+        assert verdict.status in {EpistemicStatus.NOT_MODELED, EpistemicStatus.VIOLATION}
