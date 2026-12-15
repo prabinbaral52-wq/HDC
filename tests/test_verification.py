@@ -1918,3 +1918,48 @@ def test_unit_mismatch_in_operating_limit() -> None:
         pass
     else:
         assert verdict.status in (EpistemicStatus.NOT_MODELED, EpistemicStatus.VIOLATION)
+
+
+def test_duplicate_parameter_and_limit_names_rejected() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    dup_params = (
+        ComponentParameter(
+            "v_bus",
+            Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+            status=EpistemicStatus.COMPUTED,
+        ),
+        ComponentParameter(
+            "v_bus",
+            Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+            status=EpistemicStatus.COMPUTED,
+        ),
+    )
+
+    try:
+        ComponentModel(ref_des="U_DUP_PARAM", parameters=dup_params)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected ValueError for duplicate parameter names")
+
+    dup_limits = (
+        OperatingLimit(
+            "v_bus_max",
+            maximum=Quantity(6.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+            status=EpistemicStatus.COMPUTED,
+        ),
+        OperatingLimit(
+            "v_bus_max",
+            maximum=Quantity(5.5, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+            status=EpistemicStatus.COMPUTED,
+        ),
+    )
+
+    try:
+        ComponentModel(ref_des="U_DUP_LIMIT", operating_limits=dup_limits)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Expected ValueError for duplicate operating limit names")
