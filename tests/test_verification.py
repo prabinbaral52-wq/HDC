@@ -432,3 +432,49 @@ def test_current_divider_to_verification_and_analysis_flow() -> None:
     assert report1.status is EpistemicStatus.NOT_MODELED
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_resistor_power_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers.electrical import solve_resistor_power
+    from engine.verification.checks import verify_component_operating_limits
+
+    r_load = ResistorModel(
+        ref_des="R_LOAD",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(100.0, "ohm", tolerance_pct=1, uncertainty_abs=0.5),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    p_res = solve_resistor_power(
+        r_load,
+        Quantity(0.2, "A", tolerance_pct=1, uncertainty_abs=0.005),
+    )
+    assert p_res.status is EpistemicStatus.NOT_MODELED
+    assert p_res.quantity is None
+    assert p_res.solver == "resistor-power"
+    assert p_res.target == "R_LOAD"
+
+    report1 = analyze_design(
+        models=(r_load,),
+        verdicts=(),
+        solver_results=(p_res,),
+        target="resistor_power_flow",
+    )
+    report2 = analyze_design(
+        models=(r_load,),
+        verdicts=(),
+        solver_results=(p_res,),
+        target="resistor_power_flow",
+    )
+    assert report1.target == "resistor_power_flow"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert len(dict(report1.provenance).get("solver_results", ())) == 1
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
