@@ -1888,3 +1888,33 @@ def test_not_modeled_parameter_against_valid_limit() -> None:
 
     verdict = verify_operating_limit(comp, "v_sense", "v_sense_max")
     assert verdict.status is EpistemicStatus.NOT_MODELED
+
+
+def test_unit_mismatch_in_operating_limit() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_UNIT_MISMATCH",
+        parameters=(
+            ComponentParameter(
+                "rail_val",
+                Quantity(5.0, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "rail_limit",
+                maximum=Quantity(5.0, "A", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    try:
+        verdict = verify_operating_limit(comp, "rail_val", "rail_limit")
+    except (ValueError, TypeError):
+        pass
+    else:
+        assert verdict.status in (EpistemicStatus.NOT_MODELED, EpistemicStatus.VIOLATION)
