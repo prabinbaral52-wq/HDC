@@ -1994,3 +1994,88 @@ def test_provenance_hash_determinism_and_sensitivity() -> None:
 
     assert v1.check_id == v2.check_id
     assert v1.check_id != v3.check_id
+
+
+def test_verdict_flow_to_validation_and_evidence() -> None:
+    from engine.analysis.results import _assessment_provenance, _has_violation, _result
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.evidence.records import build_evidence_bundle, bundle_evidence, evidence_from_verdict
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+    from engine.validation.results import validate_verdicts
+
+    comp = ComponentModel(
+        ref_des="U_PIPELINE",
+        parameters=(
+            ComponentParameter(
+                "v_ok",
+                Quantity(3.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            ComponentParameter(
+                "v_bad",
+                Quantity(6.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            ComponentParameter(
+                "v_unmod",
+                quantity=None,
+                status=EpistemicStatus.NOT_MODELED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_ok_max",
+                maximum=Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            OperatingLimit(
+                "v_bad_max",
+                maximum=Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            OperatingLimit(
+                "v_unmod_max",
+                maximum=Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdicts = (
+        verify_operating_limit(comp, "v_ok", "v_ok_max"),
+        verify_operating_limit(comp, "v_bad", "v_bad_max"),
+        verify_operating_limit(comp, "v_unmod", "v_unmod_max"),
+    )
+
+    val_res = validate_verdicts(verdicts, target="U_PIPELINE")
+    assert val_res.status is EpistemicStatus.NOT_MODELED
+    assert any(verdicts[2].check_id in r for r in val_res.reasons)
+
+    provenance = _assessment_provenance(verdicts, ())
+    analysis_res = _result(
+        target="U_PIPELINE",
+        reasons=list(val_res.reasons),
+        has_violation=_has_violation(verdicts, ()),
+        provenance=provenance,
+    )
+    assert analysis_res.status is EpistemicStatus.NOT_MODELED
+
+    violation_only = (verdicts[0], verdicts[1])
+    violation_analysis = _result(
+        target="U_PIPELINE",
+        reasons=[],
+        has_violation=_has_violation(violation_only, ()),
+        provenance=_assessment_provenance(violation_only, ()),
+    )
+    assert violation_analysis.status is EpistemicStatus.VIOLATION
+
+    records = tuple(evidence_from_verdict(v) for v in verdicts)
+    bundle = bundle_evidence(records)
+    built = build_evidence_bundle(verdicts=verdicts)
+    assert len(bundle.records) == 3
+    assert len(built.records) == 3
+    statuses = {rec.status for rec in bundle.records}
+    assert EpistemicStatus.COMPUTED in statuses
+    assert EpistemicStatus.VIOLATION in statuses
+    assert EpistemicStatus.NOT_MODELED in statuses
+    assert {rec.status for rec in built.records} == statuses
