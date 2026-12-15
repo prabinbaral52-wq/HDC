@@ -1229,3 +1229,41 @@ def test_mixed_verdicts_through_validation_and_evidence_bundle() -> None:
     assert EpistemicStatus.COMPUTED in statuses
     assert EpistemicStatus.VIOLATION in statuses
     assert EpistemicStatus.NOT_MODELED in statuses
+
+
+def test_two_sided_operating_limit_bounds() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    window = OperatingLimit(
+        name="v_rail",
+        minimum=Quantity(4.75, "V", tolerance_pct=0, uncertainty_abs=0),
+        maximum=Quantity(5.25, "V", tolerance_pct=0, uncertainty_abs=0),
+        status=EpistemicStatus.COMPUTED,
+    )
+
+    low_comp = ComponentModel(
+        ref_des="U_LOW",
+        parameters=(
+            ComponentParameter("v_rail", Quantity(4.50, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(window,),
+    )
+    ok_comp = ComponentModel(
+        ref_des="U_OK",
+        parameters=(
+            ComponentParameter("v_rail", Quantity(5.00, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(window,),
+    )
+    high_comp = ComponentModel(
+        ref_des="U_HIGH",
+        parameters=(
+            ComponentParameter("v_rail", Quantity(5.50, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(window,),
+    )
+
+    assert verify_operating_limit(low_comp, "v_rail", "v_rail").status is EpistemicStatus.VIOLATION
+    assert verify_operating_limit(ok_comp, "v_rail", "v_rail").status is EpistemicStatus.COMPUTED
+    assert verify_operating_limit(high_comp, "v_rail", "v_rail").status is EpistemicStatus.VIOLATION
