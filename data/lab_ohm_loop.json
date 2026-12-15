@@ -1,0 +1,13 @@
+{
+  "case": "single_resistor_dc_loop_mismatch",
+  "ref_des": "R1",
+  "source_voltage_v": 5.0,
+  "resistor_ohm": 1000.0,
+  "resistor_tolerance_pct": 5.0,
+  "resistor_uncertainty_ohm": 0.0,
+  "power_rating_w": 0.25,
+  "measured_current_a": 0.00420,
+  "current_tolerance_pct": 0.0,
+  "current_uncertainty_a": 0.00005,
+  "notes": "Simulated large current drop for mismatch & root-cause testing"
+}
