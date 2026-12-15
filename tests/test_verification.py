@@ -1437,3 +1437,54 @@ def test_evidence_bundle_provenance_determinism() -> None:
     assert digest_a1 == digest_a2
     assert len(digest_a1) == 64
     assert digest_a1 != digest_b
+
+
+def test_mixed_epistemic_statuses_on_component() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_MIXED_1",
+        parameters=(
+            ComponentParameter(
+                "v_core",
+                Quantity(1.2, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            ComponentParameter(
+                "v_io",
+                Quantity(5.5, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            ComponentParameter(
+                "i_aux",
+                None,
+                status=EpistemicStatus.NOT_MODELED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_core",
+                maximum=Quantity(1.5, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            OperatingLimit(
+                "v_io",
+                maximum=Quantity(3.3, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.VIOLATION,
+            ),
+            OperatingLimit(
+                "i_aux",
+                maximum=Quantity(500.0, "mA", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict_ok = verify_operating_limit(comp, "v_core", "v_core")
+    verdict_bad = verify_operating_limit(comp, "v_io", "v_io")
+    verdict_unmodeled = verify_operating_limit(comp, "i_aux", "i_aux")
+
+    assert verdict_ok.status is EpistemicStatus.COMPUTED
+    assert verdict_bad.status is EpistemicStatus.VIOLATION
+    assert verdict_unmodeled.status is EpistemicStatus.NOT_MODELED
