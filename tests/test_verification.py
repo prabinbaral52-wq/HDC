@@ -1,3 +1,5 @@
+import pytest
+
 from engine.core.schemas import AuditVerdict, EpistemicStatus, Quantity
 from engine.models import (
     ComponentModel,
@@ -206,3 +208,77 @@ def test_proven_computed_and_violation_verdicts() -> None:
     assert "Manufacturing tolerance" in violation.summary
     assert violation.provenance["manufacturing_tolerance_range"] == (8.55, 10.45)
     assert violation.provenance["measurement_model_uncertainty_range"] == (9.4, 9.6)
+
+
+def test_voltage_divider_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers import solve_voltage_divider
+
+    r_top = ResistorModel(
+        ref_des="R1",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(200.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r_bot = ResistorModel(
+        ref_des="R2",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(300.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    v_div = solve_voltage_divider(
+        Quantity(10.0, "V", tolerance_pct=1, uncertainty_abs=0.05),
+        r_top,
+        r_bot,
+        ref_des="V_out",
+    )
+    assert v_div.status is EpistemicStatus.COMPUTED
+    assert v_div.quantity is not None
+    assert v_div.quantity.nominal == pytest.approx(6.0)
+
+    adc_input = ComponentModel(
+        ref_des="U1_ADC",
+        parameters=(
+            ComponentParameter("vin_sense", v_div.quantity, status=v_div.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="vin_sense",
+                maximum=Quantity(6.5, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(adc_input, "vin_sense", "vin_sense")
+    assert verdict.status is EpistemicStatus.COMPUTED
+
+    report1 = analyze_design(
+        models=(r_top, r_bot, adc_input),
+        verdicts=(verdict,),
+        solver_results=(v_div,),
+        target="divider_to_adc",
+    )
+    report2 = analyze_design(
+        models=(r_top, r_bot, adc_input),
+        verdicts=(verdict,),
+        solver_results=(v_div,),
+        target="divider_to_adc",
+    )
+
+    assert report1.target == "divider_to_adc"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert report1.analysis_id == report2.analysis_id
+    prov_keys = {key for key, _ in report1.provenance}
+    assert {"component_models", "solver_results", "verification_verdicts"} <= prov_keys
