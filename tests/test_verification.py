@@ -552,3 +552,62 @@ def test_series_and_parallel_resistance_to_verification_and_analysis_flow() -> N
     assert len(dict(report1.provenance).get("solver_results", ())) == 2
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_multi_limit_component_verification_flows_to_analysis() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+    from engine.verification.checks import verify_component_operating_limits
+
+    stage_model = ComponentModel(
+        ref_des="U4_REG",
+        parameters=(
+            ComponentParameter(
+                "v_out",
+                Quantity(3.3, "V", tolerance_pct=1, uncertainty_abs=0.02),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            ComponentParameter(
+                "i_out",
+                Quantity(1.2, "A", tolerance_pct=1, uncertainty_abs=0.02),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="v_out",
+                maximum=Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+            OperatingLimit(
+                name="i_out",
+                maximum=Quantity(0.8, "A", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdicts = verify_component_operating_limits(stage_model)
+    assert len(verdicts) == 2
+    assert any(v.status is EpistemicStatus.COMPUTED for v in verdicts)
+    assert any(v.status is EpistemicStatus.VIOLATION for v in verdicts)
+
+    report1 = analyze_design(
+        models=(stage_model,),
+        verdicts=verdicts,
+        solver_results=(),
+        target="multi_limit_component_check",
+    )
+    report2 = analyze_design(
+        models=(stage_model,),
+        verdicts=verdicts,
+        solver_results=(),
+        target="multi_limit_component_check",
+    )
+
+    assert report1.target == "multi_limit_component_check"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert len(dict(report1.provenance).get("verification_verdicts", ())) == 2
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
