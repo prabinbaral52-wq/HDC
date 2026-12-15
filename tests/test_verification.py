@@ -995,3 +995,99 @@ def test_violation_flow_through_validation_and_evidence_bundle() -> None:
 
     assert any(rec.status is EpistemicStatus.VIOLATION for rec in bundle.records)
     assert len(bundle.records) > 0
+
+
+def test_evidence_bundle_record_kinds_and_provenance_hashes() -> None:
+    from collections import Counter
+
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.evidence import build_evidence_bundle
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers.electrical import solve_voltage_divider
+    from engine.validation import validate_design
+
+    r_top = ResistorModel(
+        ref_des="R_TOP",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(2000.0, "ohm", tolerance_pct=1, uncertainty_abs=10.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r_bot = ResistorModel(
+        ref_des="R_BOT",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(2000.0, "ohm", tolerance_pct=1, uncertainty_abs=10.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    vin = Quantity(10.0, "V", tolerance_pct=1, uncertainty_abs=0.05)
+    vout_res = solve_voltage_divider(vin, r_top, r_bot)
+
+    node = ComponentModel(
+        ref_des="DIV_MID",
+        parameters=(ComponentParameter("v_out", vout_res.quantity, status=vout_res.status),),
+        operating_limits=(
+            OperatingLimit(
+                name="v_out",
+                maximum=Quantity(6.0, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    verdict = verify_operating_limit(node, "v_out", "v_out")
+    models = (r_top, r_bot, node)
+    verdicts = (verdict,)
+    solver_results = (vout_res,)
+
+    analysis = analyze_design(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        target="audit_check",
+    )
+    val = validate_design(models, verdicts, solver_results, analysis, target="audit_check")
+
+    bundle1 = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis,),
+        validations=(val,),
+    )
+    bundle2 = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis,),
+        validations=(val,),
+    )
+
+    assert len(bundle1.records) == 7
+    counts = Counter(rec.kind for rec in bundle1.records)
+    assert counts == Counter(
+        {
+            "validation_result": 1,
+            "component_model": 3,
+            "solver_result": 1,
+            "verification_verdict": 1,
+            "analysis_result": 1,
+        }
+    )
+
+    for rec in bundle1.records:
+        assert len(rec.provenance) >= 1
+        for prov in rec.provenance:
+            assert prov.source_type == rec.kind
+            assert isinstance(prov.source_sha256, str) and len(prov.source_sha256) > 0
+            assert isinstance(prov.provenance_id, str) and len(prov.provenance_id) == 64
+
+    sig1 = [(r.kind, r.target, r.status, tuple(p.source_sha256 for p in r.provenance)) for r in bundle1.records]
+    sig2 = [(r.kind, r.target, r.status, tuple(p.source_sha256 for p in r.provenance)) for r in bundle2.records]
+    assert sig1 == sig2
