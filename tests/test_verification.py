@@ -1488,3 +1488,32 @@ def test_mixed_epistemic_statuses_on_component() -> None:
     assert verdict_ok.status is EpistemicStatus.COMPUTED
     assert verdict_bad.status is EpistemicStatus.VIOLATION
     assert verdict_unmodeled.status is EpistemicStatus.NOT_MODELED
+
+
+def test_component_model_immutability_after_construction() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_IMMUTABLE_1",
+        parameters=(
+            ComponentParameter(
+                "v_bus",
+                Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_bus",
+                maximum=Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    assert isinstance(comp.parameters, tuple)
+    assert isinstance(comp.operating_limits, tuple)
+
+    with pytest.raises((AttributeError, TypeError)):
+        comp.ref_des = "U_MUTATED"  # type: ignore[misc]
