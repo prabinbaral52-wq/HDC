@@ -1783,3 +1783,36 @@ def test_zero_and_negative_operating_limit_bounds() -> None:
     assert verdict_zero.status is EpistemicStatus.COMPUTED
     assert verdict_neg_ok.status is EpistemicStatus.COMPUTED
     assert verdict_neg_violation.status is EpistemicStatus.VIOLATION
+
+
+def test_bounded_window_min_and_max_limits() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    def make_comp(ref_des: str, val: float) -> ComponentModel:
+        return ComponentModel(
+            ref_des=ref_des,
+            parameters=(
+                ComponentParameter(
+                    "v_rail",
+                    Quantity(val, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+            operating_limits=(
+                OperatingLimit(
+                    "v_rail_window",
+                    minimum=Quantity(3.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    maximum=Quantity(3.6, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+        )
+
+    verdict_in_window = verify_operating_limit(make_comp("U_WIN_OK", 3.3), "v_rail", "v_rail_window")
+    verdict_below_min = verify_operating_limit(make_comp("U_WIN_LOW", 2.5), "v_rail", "v_rail_window")
+    verdict_above_max = verify_operating_limit(make_comp("U_WIN_HIGH", 4.0), "v_rail", "v_rail_window")
+
+    assert verdict_in_window.status is EpistemicStatus.COMPUTED
+    assert verdict_below_min.status is EpistemicStatus.VIOLATION
+    assert verdict_above_max.status is EpistemicStatus.VIOLATION
