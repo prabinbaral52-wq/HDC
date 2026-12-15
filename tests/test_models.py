@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from engine.core.schemas import EpistemicStatus, Quantity
+from engine.core.schemas import CircuitSpec, ComponentSpec, EpistemicStatus, Quantity, canonical_sha256
 from engine.models import (
     ComponentParameter,
     ComponentRating,
@@ -97,3 +97,15 @@ def test_unmodeled_values_cannot_be_given_a_modeled_status() -> None:
             "power",
             quantity=Quantity(0.25, "W"),
         )
+
+
+def test_circuit_spec_order_independence_and_nan_rejection() -> None:
+    c1 = ComponentSpec.create(" R1 ", "resistor", ["2", "1"], parameters={" tol ": 1.0}, ratings={" pmax ": 0.25})
+    c2 = ComponentSpec.create("R2", "resistor", ["a", "b"], parameters={"val": 100.0})
+
+    spec_a = CircuitSpec(name="psu", components=(c2, c1))
+    spec_b = CircuitSpec(name="psu", components=(c1, c2))
+    assert spec_a.input_sha256 == spec_b.input_sha256
+
+    with pytest.raises(ValueError):
+        canonical_sha256({"bad": float("nan")})
