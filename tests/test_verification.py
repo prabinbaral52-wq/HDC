@@ -1161,3 +1161,71 @@ def test_operating_limit_schema_invariants() -> None:
             maximum=bounded_limit,
             status=EpistemicStatus.NOT_MODELED,
         )
+
+
+def test_mixed_verdicts_through_validation_and_evidence_bundle() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.evidence import build_evidence_bundle
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+    from engine.validation import validate_design
+
+    ok_node = ComponentModel(
+        ref_des="NODE_OK",
+        parameters=(
+            ComponentParameter("v_bus", Quantity(3.3, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(
+            OperatingLimit("v_bus", maximum=Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+        ),
+    )
+    bad_node = ComponentModel(
+        ref_des="NODE_OVER",
+        parameters=(
+            ComponentParameter("v_rail", Quantity(12.5, "V", tolerance_pct=1, uncertainty_abs=0.05), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(
+            OperatingLimit("v_rail", maximum=Quantity(12.0, "V", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+        ),
+    )
+    unmodeled_node = ComponentModel(
+        ref_des="NODE_UNMODELED",
+        parameters=(
+            ComponentParameter("v_aux", Quantity(1.8, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(
+            OperatingLimit("v_aux"),
+        ),
+    )
+
+    v_ok = verify_operating_limit(ok_node, "v_bus", "v_bus")
+    v_bad = verify_operating_limit(bad_node, "v_rail", "v_rail")
+    v_unmod = verify_operating_limit(unmodeled_node, "v_aux", "v_aux")
+
+    assert v_ok.status is EpistemicStatus.COMPUTED
+    assert v_bad.status is EpistemicStatus.VIOLATION
+    assert v_unmod.status is EpistemicStatus.NOT_MODELED
+
+    models = (ok_node, bad_node, unmodeled_node)
+    verdicts = (v_ok, v_bad, v_unmod)
+    solver_results = ()
+
+    analysis = analyze_design(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        target="mixed_verdicts_check",
+    )
+    val = validate_design(models, verdicts, solver_results, analysis, target="mixed_verdicts_check")
+    bundle = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis,),
+        validations=(val,),
+    )
+
+    statuses = {rec.status for rec in bundle.records}
+    assert EpistemicStatus.COMPUTED in statuses
+    assert EpistemicStatus.VIOLATION in statuses
+    assert EpistemicStatus.NOT_MODELED in statuses
