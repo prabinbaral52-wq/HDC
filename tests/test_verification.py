@@ -1141,3 +1141,23 @@ def test_not_modeled_limit_through_validation_and_evidence_bundle() -> None:
     assert len(bundle.records) > 0
     assert any(rec.status is EpistemicStatus.NOT_MODELED for rec in bundle.records)
     assert not any(rec.status is EpistemicStatus.VIOLATION for rec in bundle.records)
+
+
+def test_operating_limit_schema_invariants() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import OperatingLimit
+
+    bounded_limit = Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0)
+
+    with pytest.raises(ValueError, match="without bounds"):
+        OperatingLimit(
+            name="v_unbounded_computed",
+            status=EpistemicStatus.COMPUTED,
+        )
+
+    with pytest.raises(ValueError, match="with bounds"):
+        OperatingLimit(
+            name="v_bounded_not_modeled",
+            maximum=bounded_limit,
+            status=EpistemicStatus.NOT_MODELED,
+        )
