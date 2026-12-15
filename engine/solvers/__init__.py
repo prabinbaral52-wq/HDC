@@ -5,8 +5,10 @@ from engine.solvers.electrical import (
     solve_ohm_current,
     solve_ohm_resistance,
     solve_ohm_voltage,
+    solve_parallel_resistance,
     solve_rc_time_constant,
     solve_resistor_power,
+    solve_series_resistance,
 )
 
 __all__ = [
@@ -18,6 +20,8 @@ __all__ = [
     "solve_ohm_current",
     "solve_ohm_resistance",
     "solve_ohm_voltage",
+    "solve_parallel_resistance",
     "solve_rc_time_constant",
     "solve_resistor_power",
+    "solve_series_resistance",
 ]

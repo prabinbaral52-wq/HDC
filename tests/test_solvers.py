@@ -16,6 +16,8 @@ from engine.solvers import (
     solve_ohm_current,
     solve_ohm_resistance,
     solve_ohm_voltage,
+    solve_parallel_resistance,
+    solve_series_resistance,
     solve_rc_time_constant,
     solve_resistor_power,
 )
@@ -228,4 +230,48 @@ def test_ohm_resistance_computes_nominal_and_rejects_nonpositive_current_range()
 
     wide_unc_current = Quantity(0.005, "A", tolerance_pct=0, uncertainty_abs=0.01)
     bad = solve_ohm_resistance(voltage, wide_unc_current)
+    assert bad.status is EpistemicStatus.NOT_MODELED
+
+
+def test_series_resistance_computes_sum_and_rejects_empty() -> None:
+    r1 = _resistor(
+        ref_des="R1",
+        resistance=Quantity(100, "ohm", tolerance_pct=5, uncertainty_abs=1),
+    )
+    r2 = _resistor(
+        ref_des="R2",
+        resistance=Quantity(200, "ohm", tolerance_pct=5, uncertainty_abs=2),
+    )
+
+    res = solve_series_resistance((r1, r2))
+    assert res.status is EpistemicStatus.COMPUTED
+    assert res.quantity is not None
+    assert res.quantity.unit == "ohm"
+    assert res.quantity.nominal == pytest.approx(300.0)
+
+    empty = solve_series_resistance(())
+    assert empty.status is EpistemicStatus.NOT_MODELED
+
+
+def test_parallel_resistance_computes_equivalent_and_rejects_nonpositive_bounds() -> None:
+    r1 = _resistor(
+        ref_des="R1",
+        resistance=Quantity(100, "ohm", tolerance_pct=5, uncertainty_abs=1),
+    )
+    r2 = _resistor(
+        ref_des="R2",
+        resistance=Quantity(100, "ohm", tolerance_pct=5, uncertainty_abs=1),
+    )
+
+    res = solve_parallel_resistance((r1, r2))
+    assert res.status is EpistemicStatus.COMPUTED
+    assert res.quantity is not None
+    assert res.quantity.unit == "ohm"
+    assert res.quantity.nominal == pytest.approx(50.0)
+
+    wide_unc = _resistor(
+        ref_des="R_bad",
+        resistance=Quantity(10, "ohm", tolerance_pct=0, uncertainty_abs=20),
+    )
+    bad = solve_parallel_resistance((r1, wide_unc))
     assert bad.status is EpistemicStatus.NOT_MODELED

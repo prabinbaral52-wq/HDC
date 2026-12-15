@@ -705,3 +705,134 @@ def solve_ohm_resistance(
             "voltage": _quantity_payload(voltage),
         },
     )
+
+
+def _validate_resistors(
+    resistors: tuple[ResistorModel, ...],
+    solver: str,
+    network_ref: str,
+) -> tuple[list[Quantity], SolverResult | None]:
+    """Validate a non-empty sequence of resistors with modeled resistance in ohms."""
+    if not resistors:
+        placeholder = ResistorModel(ref_des=network_ref)
+        return [], _not_modeled(
+            solver,
+            network_ref,
+            "At least one resistor is required for equivalent resistance.",
+            placeholder,
+        )
+
+    quantities: list[Quantity] = []
+    for resistor in resistors:
+        problem = _input_problem((("resistance", resistor.resistance, "ohm", None),))
+        if problem is not None:
+            return [], _not_modeled(solver, resistor.ref_des, problem, resistor)
+        assert resistor.resistance.quantity is not None
+        quantities.append(resistor.resistance.quantity)
+
+    return quantities, None
+
+
+def solve_series_resistance(
+    resistors: tuple[ResistorModel, ...],
+    *,
+    ref_des: str = "R_series",
+) -> SolverResult:
+    """Compute series equivalent resistance R_eq = sum(R_k) with range bounds."""
+    solver = "series-resistance"
+    quantities, err = _validate_resistors(resistors, solver, ref_des)
+    if err is not None:
+        return err
+
+    tol_lo = sum(_tolerance_range(q)[0] for q in quantities)
+    tol_hi = sum(_tolerance_range(q)[1] for q in quantities)
+    unc_lo = sum(_uncertainty_range(q)[0] for q in quantities)
+    unc_hi = sum(_uncertainty_range(q)[1] for q in quantities)
+    nominal = sum(q.nominal for q in quantities)
+
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        (tol_lo, tol_hi),
+        (unc_lo, unc_hi),
+        "ohm",
+    )
+    anchor = resistors[0]
+    if problem is not None:
+        return _not_modeled(solver, ref_des, problem, anchor)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Series equivalent resistance R_eq = sum(R_k) was computed.",
+        anchor,
+        {
+            "ref_des_list": [r.ref_des for r in resistors],
+            "resistors": [_quantity_payload(q) for q in quantities],
+            "tolerance_range": (tol_lo, tol_hi),
+            "uncertainty_range": (unc_lo, unc_hi),
+        },
+    )
+
+
+def solve_parallel_resistance(
+    resistors: tuple[ResistorModel, ...],
+    *,
+    ref_des: str = "R_parallel",
+) -> SolverResult:
+    """Compute parallel equivalent resistance R_eq = (sum(1 / R_k))^(-1)."""
+    solver = "parallel-resistance"
+    quantities, err = _validate_resistors(resistors, solver, ref_des)
+    if err is not None:
+        return err
+
+    anchor = resistors[0]
+    tol_inv_sum = 0.0
+    unc_inv_sum = 0.0
+
+    for q in quantities:
+        t_lo, t_hi = _tolerance_range(q)
+        u_lo, u_hi = _uncertainty_range(q)
+        if t_lo <= 0.0 or t_hi <= 0.0 or u_lo <= 0.0 or u_hi <= 0.0:
+            return _not_modeled(
+                solver,
+                ref_des,
+                "Resistor tolerance and uncertainty bounds must remain positive for parallel resistance.",
+                anchor,
+            )
+        tol_inv_sum += 1.0 / q.nominal if False else 0.0
+        # For positive intervals [a, b], reciprocal interval is [1/b, 1/a].
+        # Sum of reciprocal intervals is [sum(1/hi), sum(1/lo)], inverted -> [1/sum(1/lo), 1/sum(1/hi)].
+
+    tol_lo = 1.0 / sum(1.0 / _tolerance_range(q)[0] for q in quantities)
+    tol_hi = 1.0 / sum(1.0 / _tolerance_range(q)[1] for q in quantities)
+    unc_lo = 1.0 / sum(1.0 / _uncertainty_range(q)[0] for q in quantities)
+    unc_hi = 1.0 / sum(1.0 / _uncertainty_range(q)[1] for q in quantities)
+    nominal = 1.0 / sum(1.0 / q.nominal for q in quantities)
+
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        (tol_lo, tol_hi),
+        (unc_lo, unc_hi),
+        "ohm",
+    )
+    if problem is not None:
+        return _not_modeled(solver, ref_des, problem, anchor)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Parallel equivalent resistance R_eq = (sum(1 / R_k))^(-1) was computed.",
+        anchor,
+        {
+            "ref_des_list": [r.ref_des for r in resistors],
+            "resistors": [_quantity_payload(q) for q in quantities],
+            "tolerance_range": (tol_lo, tol_hi),
+            "uncertainty_range": (unc_lo, unc_hi),
+        },
+    )
