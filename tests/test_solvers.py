@@ -199,3 +199,31 @@ def test_ohm_current_computes_nominal_and_rejects_nonpositive_resistance_range()
     )
     bad = solve_ohm_current(wide_unc_resistor, Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0.1))
     assert bad.status is EpistemicStatus.NOT_MODELED
+
+
+def test_ohm_voltage_computes_nominal() -> None:
+    resistor = _resistor(
+        resistance=Quantity(1000, "ohm", tolerance_pct=5, uncertainty_abs=10),
+    )
+    current = Quantity(0.005, "A", tolerance_pct=1, uncertainty_abs=0.0001)
+
+    res = solve_ohm_voltage(resistor, current)
+    assert res.status is EpistemicStatus.COMPUTED
+    assert res.quantity is not None
+    assert res.quantity.unit == "V"
+    assert res.quantity.nominal == pytest.approx(5.0)
+
+
+def test_ohm_resistance_computes_nominal_and_rejects_nonpositive_current_range() -> None:
+    voltage = Quantity(5.0, "V", tolerance_pct=1, uncertainty_abs=0.05)
+    current = Quantity(0.005, "A", tolerance_pct=2, uncertainty_abs=0.0001)
+
+    res = solve_ohm_resistance(voltage, current)
+    assert res.status is EpistemicStatus.COMPUTED
+    assert res.quantity is not None
+    assert res.quantity.unit == "ohm"
+    assert res.quantity.nominal == pytest.approx(1000.0)
+
+    wide_unc_current = Quantity(0.005, "A", tolerance_pct=0, uncertainty_abs=0.01)
+    bad = solve_ohm_resistance(voltage, wide_unc_current)
+    assert bad.status is EpistemicStatus.NOT_MODELED

@@ -576,3 +576,131 @@ def solve_ohm_current(
             "voltage": _quantity_payload(voltage),
         },
     )
+
+
+def solve_ohm_voltage(
+    resistor: ResistorModel,
+    current: Quantity,
+    *,
+    current_status: EpistemicStatus = EpistemicStatus.COMPUTED,
+) -> SolverResult:
+    """Compute ideal DC voltage V = I * R with separate tolerance/uncertainty."""
+    solver = "ohm-voltage"
+    resistance = resistor.resistance
+    inputs = (
+        ("resistance", resistance, "ohm", None),
+        ("current", current, "A", current_status),
+    )
+    missing = _input_problem(inputs)
+    if missing is not None:
+        return _not_modeled(solver, resistor.ref_des, missing, resistor)
+
+    resistance_q = resistance.quantity
+    assert resistance_q is not None
+
+    r_tol_lo, r_tol_hi = _tolerance_range(resistance_q)
+    i_tol_lo, i_tol_hi = _tolerance_range(current)
+    tol_prods = (
+        r_tol_lo * i_tol_lo,
+        r_tol_lo * i_tol_hi,
+        r_tol_hi * i_tol_lo,
+        r_tol_hi * i_tol_hi,
+    )
+    tol_range = (min(tol_prods), max(tol_prods))
+
+    r_unc_lo, r_unc_hi = _uncertainty_range(resistance_q)
+    i_unc_lo, i_unc_hi = _uncertainty_range(current)
+    unc_prods = (
+        r_unc_lo * i_unc_lo,
+        r_unc_lo * i_unc_hi,
+        r_unc_hi * i_unc_lo,
+        r_unc_hi * i_unc_hi,
+    )
+    unc_range = (min(unc_prods), max(unc_prods))
+
+    nominal = current.nominal * resistance_q.nominal
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        tol_range,
+        unc_range,
+        "V",
+    )
+    if problem is not None:
+        return _not_modeled(solver, resistor.ref_des, problem, resistor)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        resistor.ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Ideal DC voltage V = I * R was computed.",
+        resistor,
+        {
+            "current": _quantity_payload(current),
+            "resistance": _quantity_payload(resistance_q),
+            "tolerance_range": tol_range,
+            "uncertainty_range": unc_range,
+        },
+    )
+
+
+def solve_ohm_resistance(
+    voltage: Quantity,
+    current: Quantity,
+    *,
+    ref_des: str = "R_calc",
+    voltage_status: EpistemicStatus = EpistemicStatus.COMPUTED,
+    current_status: EpistemicStatus = EpistemicStatus.COMPUTED,
+) -> SolverResult:
+    """Compute ideal DC resistance R = V / I with separate tolerance/uncertainty."""
+    solver = "ohm-resistance"
+    inputs = (
+        ("voltage", voltage, "V", voltage_status),
+        ("current", current, "A", current_status),
+    )
+    missing = _input_problem(inputs)
+    if missing is not None:
+        return _not_modeled(solver, ref_des, missing, None)
+
+    tol_range = _quotient_ranges(
+        _tolerance_range(voltage),
+        _tolerance_range(current),
+    )
+    unc_range = _quotient_ranges(
+        _uncertainty_range(voltage),
+        _uncertainty_range(current),
+    )
+    if tol_range is None or unc_range is None:
+        return _not_modeled(
+            solver,
+            ref_des,
+            "Current tolerance or uncertainty range must remain positive for R = V / I.",
+            None,
+        )
+
+    nominal = voltage.nominal / current.nominal
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        tol_range,
+        unc_range,
+        "ohm",
+    )
+    if problem is not None:
+        return _not_modeled(solver, ref_des, problem, None)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Ideal DC resistance R = V / I was computed.",
+        None,
+        {
+            "current": _quantity_payload(current),
+            "tolerance_range": tol_range,
+            "uncertainty_range": unc_range,
+            "voltage": _quantity_payload(voltage),
+        },
+    )
