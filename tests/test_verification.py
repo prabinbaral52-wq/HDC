@@ -1963,3 +1963,34 @@ def test_duplicate_parameter_and_limit_names_rejected() -> None:
         pass
     else:
         raise AssertionError("Expected ValueError for duplicate operating limit names")
+
+
+def test_provenance_hash_determinism_and_sensitivity() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    def make_model(val: float, max_val: float) -> ComponentModel:
+        return ComponentModel(
+            ref_des="U_PROV_1",
+            parameters=(
+                ComponentParameter(
+                    "v_core",
+                    Quantity(val, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+            operating_limits=(
+                OperatingLimit(
+                    "v_core_max",
+                    maximum=Quantity(max_val, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+        )
+
+    v1 = verify_operating_limit(make_model(1.2, 1.5), "v_core", "v_core_max")
+    v2 = verify_operating_limit(make_model(1.2, 1.5), "v_core", "v_core_max")
+    v3 = verify_operating_limit(make_model(1.25, 1.5), "v_core", "v_core_max")
+
+    assert v1.check_id == v2.check_id
+    assert v1.check_id != v3.check_id
