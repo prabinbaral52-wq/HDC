@@ -1334,3 +1334,31 @@ def test_scaled_compatible_units_in_operating_limit() -> None:
         assert verdict.status in {EpistemicStatus.COMPUTED, EpistemicStatus.NOT_MODELED}
         if verdict.status is EpistemicStatus.COMPUTED:
             assert verdict.passed is True
+
+
+def test_duplicate_operating_limit_names() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    param = (
+        ComponentParameter("v_bus", Quantity(5.0, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+    )
+
+    with pytest.raises(ValueError, match="non-empty and unique"):
+        ComponentModel(
+            ref_des="U_DUP_LIMIT",
+            parameters=param,
+            operating_limits=(
+                OperatingLimit("v_bus", maximum=Quantity(4.5, "V", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+                OperatingLimit("v_bus", maximum=Quantity(6.0, "V", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+            ),
+        )
+
+    with pytest.raises(ValueError, match="non-empty"):
+        ComponentModel(
+            ref_des="U_BLANK_LIMIT",
+            parameters=param,
+            operating_limits=(
+                OperatingLimit("   "),
+            ),
+        )
