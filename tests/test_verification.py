@@ -359,3 +359,76 @@ def test_voltage_divider_limit_violation_flows_to_analysis() -> None:
     )
     assert report.analysis_id == report_repeat.analysis_id
     assert report.provenance == report_repeat.provenance
+
+
+def test_current_divider_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers import solve_current_divider
+
+    r_branch = ResistorModel(
+        ref_des="R_BRANCH",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(200.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r_other = ResistorModel(
+        ref_des="R_OTHER",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(300.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    i_branch = solve_current_divider(
+        Quantity(1.0, "A", tolerance_pct=1, uncertainty_abs=0.01),
+        r_branch,
+        r_other,
+        ref_des="I_BRANCH",
+    )
+    assert i_branch.status is EpistemicStatus.COMPUTED
+    assert i_branch.quantity is not None
+    assert i_branch.quantity.nominal == pytest.approx(0.6)
+
+    load_sense = ComponentModel(
+        ref_des="U2_SENSE",
+        parameters=(
+            ComponentParameter("i_sense", i_branch.quantity, status=i_branch.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="i_sense",
+                maximum=Quantity(1.0, "A", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(load_sense, "i_sense", "i_sense")
+    assert verdict.status is EpistemicStatus.COMPUTED
+
+    report1 = analyze_design(
+        models=(r_branch, r_other, load_sense),
+        verdicts=(verdict,),
+        solver_results=(i_branch,),
+        target="current_divider_flow",
+    )
+    report2 = analyze_design(
+        models=(r_branch, r_other, load_sense),
+        verdicts=(verdict,),
+        solver_results=(i_branch,),
+        target="current_divider_flow",
+    )
+
+    assert report1.target == "current_divider_flow"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
