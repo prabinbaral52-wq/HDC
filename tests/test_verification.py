@@ -686,3 +686,51 @@ def test_rc_time_constant_to_verification_and_analysis_flow() -> None:
     assert len(dict(report1.provenance).get("solver_results", ())) == 1
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_inductor_energy_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentParameter, InductorModel
+    from engine.solvers.electrical import solve_inductor_energy
+
+    l_choke = InductorModel(
+        ref_des="L1_CHOKE",
+        parameters=(
+            ComponentParameter(
+                "inductance",
+                Quantity(220e-6, "H", tolerance_pct=5, uncertainty_abs=10e-6),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    e_res = solve_inductor_energy(
+        l_choke,
+        Quantity(1.5, "A", tolerance_pct=2, uncertainty_abs=0.02),
+    )
+    assert e_res.status is EpistemicStatus.COMPUTED
+    assert e_res.quantity is not None
+    assert e_res.quantity.nominal == pytest.approx(2.475e-4)
+    assert len(e_res.limitations) > 0
+    assert e_res.solver == "inductor-energy"
+    assert e_res.target == "L1_CHOKE"
+
+    report1 = analyze_design(
+        models=(l_choke,),
+        verdicts=(),
+        solver_results=(e_res,),
+        target="inductor_energy_flow",
+    )
+    report2 = analyze_design(
+        models=(l_choke,),
+        verdicts=(),
+        solver_results=(e_res,),
+        target="inductor_energy_flow",
+    )
+
+    assert report1.target == "inductor_energy_flow"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert len(dict(report1.provenance).get("solver_results", ())) == 1
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
