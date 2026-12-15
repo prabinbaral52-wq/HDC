@@ -498,3 +498,81 @@ def _quantity_payload(
         "uncertainty_abs": quantity.uncertainty_abs,
         "unit": quantity.unit,
     }
+
+
+def _quotient_ranges(
+    numerator: tuple[float, float],
+    denominator: tuple[float, float],
+) -> tuple[float, float] | None:
+    if denominator[0] <= 0.0 or denominator[1] <= 0.0:
+        return None
+    quotients = (
+        numerator[0] / denominator[0],
+        numerator[0] / denominator[1],
+        numerator[1] / denominator[0],
+        numerator[1] / denominator[1],
+    )
+    return (min(quotients), max(quotients))
+
+
+def solve_ohm_current(
+    resistor: ResistorModel,
+    voltage: Quantity,
+    *,
+    voltage_status: EpistemicStatus = EpistemicStatus.COMPUTED,
+) -> SolverResult:
+    """Compute ideal DC current I = V / R with separate tolerance/uncertainty."""
+    solver = "ohm-current"
+    resistance = resistor.resistance
+    inputs = (
+        ("resistance", resistance, "ohm", None),
+        ("voltage", voltage, "V", voltage_status),
+    )
+    missing = _input_problem(inputs)
+    if missing is not None:
+        return _not_modeled(solver, resistor.ref_des, missing, resistor)
+
+    resistance_q = resistance.quantity
+    assert resistance_q is not None
+
+    tol_range = _quotient_ranges(
+        _tolerance_range(voltage),
+        _tolerance_range(resistance_q),
+    )
+    unc_range = _quotient_ranges(
+        _uncertainty_range(voltage),
+        _uncertainty_range(resistance_q),
+    )
+    if tol_range is None or unc_range is None:
+        return _not_modeled(
+            solver,
+            resistor.ref_des,
+            "Resistance tolerance or uncertainty range must remain positive for I = V / R.",
+            resistor,
+        )
+
+    nominal = voltage.nominal / resistance_q.nominal
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        tol_range,
+        unc_range,
+        "A",
+    )
+    if problem is not None:
+        return _not_modeled(solver, resistor.ref_des, problem, resistor)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        resistor.ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Ideal DC current I = V / R was computed.",
+        resistor,
+        {
+            "resistance": _quantity_payload(resistance_q),
+            "tolerance_range": tol_range,
+            "uncertainty_range": unc_range,
+            "voltage": _quantity_payload(voltage),
+        },
+    )

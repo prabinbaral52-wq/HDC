@@ -13,6 +13,7 @@ from engine.models import (
 from engine.solvers import (
     SolverResult,
     solve_inductor_energy,
+    solve_ohm_current,
     solve_rc_time_constant,
     solve_resistor_power,
 )
@@ -179,3 +180,22 @@ def test_solver_result_is_immutable_and_audit_verdict_is_detached() -> None:
     assert result.audit_verdict.provenance["result_sha256"] == result.result_sha256
     with pytest.raises(FrozenInstanceError):
         result.status = EpistemicStatus.NOT_MODELED  # type: ignore[misc]
+
+
+def test_ohm_current_computes_nominal_and_rejects_nonpositive_resistance_range() -> None:
+    resistor = _resistor(
+        resistance=Quantity(1000, "ohm", tolerance_pct=5, uncertainty_abs=10),
+    )
+    voltage = Quantity(5.0, "V", tolerance_pct=1, uncertainty_abs=0.05)
+
+    res = solve_ohm_current(resistor, voltage)
+    assert res.status is EpistemicStatus.COMPUTED
+    assert res.quantity is not None
+    assert res.quantity.unit == "A"
+    assert res.quantity.nominal == pytest.approx(0.005)
+
+    wide_unc_resistor = _resistor(
+        resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=150),
+    )
+    bad = solve_ohm_current(wide_unc_resistor, Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0.1))
+    assert bad.status is EpistemicStatus.NOT_MODELED
