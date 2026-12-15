@@ -1851,3 +1851,40 @@ def test_unbounded_operating_limit_not_modeled() -> None:
 
     verdict = verify_operating_limit(comp_not_modeled, "v_rail", "v_rail_unbounded")
     assert verdict.status is EpistemicStatus.NOT_MODELED
+
+
+def test_not_modeled_parameter_against_valid_limit() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    try:
+        ComponentParameter(
+            "v_sense",
+            Quantity(0.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+            status=EpistemicStatus.NOT_MODELED,
+        )
+    except ValueError as exc:
+        assert "NOT_MODELED" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError when passing a Quantity with NOT_MODELED status")
+
+    comp = ComponentModel(
+        ref_des="U_UNMODELED_PARAM",
+        parameters=(
+            ComponentParameter(
+                "v_sense",
+                quantity=None,
+                status=EpistemicStatus.NOT_MODELED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_sense_max",
+                maximum=Quantity(3.3, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(comp, "v_sense", "v_sense_max")
+    assert verdict.status is EpistemicStatus.NOT_MODELED
