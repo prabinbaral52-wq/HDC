@@ -1288,3 +1288,25 @@ def test_missing_parameter_or_limit_name() -> None:
 
     assert missing_param_verdict.status is EpistemicStatus.NOT_MODELED
     assert missing_limit_verdict.status is EpistemicStatus.NOT_MODELED
+
+
+def test_incompatible_units_in_operating_limit() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_UNIT_MISMATCH",
+        parameters=(
+            ComponentParameter("v_bus", Quantity(5.0, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(
+            OperatingLimit("v_bus", maximum=Quantity(100.0, "mA", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+        ),
+    )
+
+    try:
+        verdict = verify_operating_limit(comp, "v_bus", "v_bus")
+    except ValueError:
+        pass
+    else:
+        assert verdict.status is EpistemicStatus.NOT_MODELED
