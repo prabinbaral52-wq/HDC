@@ -1,0 +1,181 @@
+from dataclasses import FrozenInstanceError
+
+import pytest
+
+from engine.core.schemas import EpistemicStatus, Quantity
+from engine.models import (
+    CapacitorModel,
+    ComponentParameter,
+    ComponentRating,
+    InductorModel,
+    ResistorModel,
+)
+from engine.solvers import (
+    SolverResult,
+    solve_inductor_energy,
+    solve_rc_time_constant,
+    solve_resistor_power,
+)
+
+
+def _resistor(
+    *,
+    ref_des: str = "R1",
+    resistance: Quantity | None = None,
+    ratings: tuple[ComponentRating, ...] = (),
+) -> ResistorModel:
+    parameter = ComponentParameter(
+        "resistance",
+        resistance,
+        (
+            EpistemicStatus.PROVEN
+            if resistance is not None
+            else EpistemicStatus.NOT_MODELED
+        ),
+    )
+    return ResistorModel(
+        ref_des=ref_des,
+        parameters=(parameter,),
+        ratings=ratings,
+        datasheet_status=(
+            EpistemicStatus.PROVEN if ratings else EpistemicStatus.NOT_MODELED
+        ),
+    )
+
+
+def _power_rating() -> tuple[ComponentRating, ...]:
+    return (
+        ComponentRating(
+            "voltage",
+            Quantity(50, "V"),
+            EpistemicStatus.PROVEN,
+        ),
+        ComponentRating(
+            "power",
+            Quantity(2, "W", tolerance_pct=0, uncertainty_abs=0),
+            EpistemicStatus.PROVEN,
+        ),
+    )
+
+
+def test_resistor_power_is_deterministic_and_preserves_distinct_ranges() -> None:
+    resistor = _resistor(
+        resistance=Quantity(100, "ohm", tolerance_pct=10, uncertainty_abs=2),
+        ratings=_power_rating(),
+    )
+    current = Quantity(0.1, "A", tolerance_pct=5, uncertainty_abs=0.01)
+
+    first = solve_resistor_power(resistor, current)
+    reordered_resistor = _resistor(
+        resistance=Quantity(100, "ohm", tolerance_pct=10, uncertainty_abs=2),
+        ratings=tuple(reversed(_power_rating())),
+    )
+    reordered = solve_resistor_power(reordered_resistor, current)
+
+    assert first == reordered
+    assert first.status is EpistemicStatus.COMPUTED
+    assert first.quantity is not None
+    assert first.quantity.nominal == pytest.approx(1)
+    assert first.quantity.unit == "W"
+    assert first.quantity.tolerance_pct == pytest.approx(21.275)
+    assert first.quantity.uncertainty_abs == pytest.approx(0.2342)
+    assert first.result_sha256 == reordered.result_sha256
+    assert first.limitations
+
+
+def test_resistor_power_reports_missing_rating_and_invalid_inputs() -> None:
+    missing_rating = solve_resistor_power(
+        _resistor(resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0)),
+        Quantity(0.1, "A", tolerance_pct=0, uncertainty_abs=0),
+    )
+    missing_uncertainty = solve_resistor_power(
+        _resistor(
+            resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0),
+            ratings=_power_rating(),
+        ),
+        Quantity(0.1, "A", tolerance_pct=0),
+    )
+
+    assert missing_rating.status is EpistemicStatus.NOT_MODELED
+    assert "power rating" in missing_rating.summary
+    assert missing_uncertainty.status is EpistemicStatus.NOT_MODELED
+    assert "uncertainty_abs" in missing_uncertainty.summary
+
+
+def test_rc_time_constant_is_order_independent_and_reports_unmodeled_effects() -> None:
+    resistor = _resistor(
+        resistance=Quantity(1000, "ohm", tolerance_pct=1, uncertainty_abs=2)
+    )
+    capacitor = CapacitorModel(
+        ref_des="C1",
+        parameters=(
+            ComponentParameter(
+                "esr",
+                Quantity(0.1, "ohm", tolerance_pct=5, uncertainty_abs=0.01),
+                EpistemicStatus.PROVEN,
+            ),
+            ComponentParameter(
+                "capacitance",
+                Quantity(1e-6, "F", tolerance_pct=10, uncertainty_abs=1e-8),
+                EpistemicStatus.PROVEN,
+            ),
+        ),
+    )
+    result = solve_rc_time_constant(resistor, capacitor)
+    reordered_capacitor = CapacitorModel(
+        ref_des="C1",
+        parameters=tuple(reversed(capacitor.parameters)),
+    )
+    reordered_result = solve_rc_time_constant(resistor, reordered_capacitor)
+
+    assert result == reordered_result
+    assert result.status is EpistemicStatus.COMPUTED
+    assert result.quantity is not None
+    assert result.quantity.nominal == pytest.approx(0.001)
+    assert result.quantity.tolerance_pct == pytest.approx(11.1)
+    assert result.quantity.uncertainty_abs == pytest.approx(1.202e-5)
+    assert any("unmodeled_physics" in item for item in result.limitations)
+
+
+def test_inductor_energy_and_not_modeled_parameter() -> None:
+    inductor = InductorModel(
+        ref_des="L1",
+        parameters=(
+            ComponentParameter(
+                "inductance",
+                Quantity(0.01, "H", tolerance_pct=10, uncertainty_abs=0.001),
+                EpistemicStatus.PROVEN,
+            ),
+        ),
+    )
+    result = solve_inductor_energy(
+        inductor,
+        Quantity(2, "A", tolerance_pct=5, uncertainty_abs=0.1),
+    )
+    missing = solve_inductor_energy(
+        InductorModel(ref_des="L2"),
+        Quantity(2, "A", tolerance_pct=5, uncertainty_abs=0.1),
+    )
+
+    assert result.status is EpistemicStatus.COMPUTED
+    assert result.quantity is not None
+    assert result.quantity.nominal == pytest.approx(0.02)
+    assert missing.status is EpistemicStatus.NOT_MODELED
+    assert "inductance" in missing.summary
+
+
+def test_solver_result_is_immutable_and_audit_verdict_is_detached() -> None:
+    result = solve_resistor_power(
+        _resistor(
+            resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0),
+            ratings=_power_rating(),
+        ),
+        Quantity(0.1, "A", tolerance_pct=0, uncertainty_abs=0),
+    )
+    verdict = result.audit_verdict
+    verdict.provenance["result_sha256"] = "changed"
+
+    assert isinstance(result, SolverResult)
+    assert result.audit_verdict.provenance["result_sha256"] == result.result_sha256
+    with pytest.raises(FrozenInstanceError):
+        result.status = EpistemicStatus.NOT_MODELED  # type: ignore[misc]
