@@ -655,13 +655,17 @@ def solve_ohm_resistance(
 ) -> SolverResult:
     """Compute ideal DC resistance R = V / I with separate tolerance/uncertainty."""
     solver = "ohm-resistance"
+    model = ResistorModel(
+        ref_des=ref_des,
+        parameter=ComponentParameter("resistance", None),
+    )
     inputs = (
         ("voltage", voltage, "V", voltage_status),
         ("current", current, "A", current_status),
     )
     missing = _input_problem(inputs)
     if missing is not None:
-        return _not_modeled(solver, ref_des, missing, None)
+        return _not_modeled(solver, ref_des, missing, model)
 
     tol_range = _quotient_ranges(
         _tolerance_range(voltage),
@@ -676,7 +680,7 @@ def solve_ohm_resistance(
             solver,
             ref_des,
             "Current tolerance or uncertainty range must remain positive for R = V / I.",
-            None,
+            model,
         )
 
     nominal = voltage.nominal / current.nominal
@@ -687,7 +691,7 @@ def solve_ohm_resistance(
         "ohm",
     )
     if problem is not None:
-        return _not_modeled(solver, ref_des, problem, None)
+        return _not_modeled(solver, ref_des, problem, model)
 
     assert result_quantity is not None
     return _computed(
@@ -696,7 +700,7 @@ def solve_ohm_resistance(
         result_quantity,
         EpistemicStatus.COMPUTED,
         "Ideal DC resistance R = V / I was computed.",
-        None,
+        model,
         {
             "current": _quantity_payload(current),
             "tolerance_range": tol_range,
