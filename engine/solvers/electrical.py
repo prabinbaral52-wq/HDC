@@ -655,10 +655,7 @@ def solve_ohm_resistance(
 ) -> SolverResult:
     """Compute ideal DC resistance R = V / I with separate tolerance/uncertainty."""
     solver = "ohm-resistance"
-    model = ResistorModel(
-        ref_des=ref_des,
-        parameter=ComponentParameter("resistance", None),
-    )
+    model = ResistorModel(ref_des=ref_des)
     inputs = (
         ("voltage", voltage, "V", voltage_status),
         ("current", current, "A", current_status),
