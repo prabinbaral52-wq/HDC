@@ -809,3 +809,108 @@ def test_ohms_law_solvers_to_verification_and_analysis_flow() -> None:
     assert len(dict(report1.provenance).get("solver_results", ())) == 3
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_full_pipeline_to_validation_and_evidence_bundle() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.evidence import build_evidence_bundle
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers.electrical import solve_voltage_divider
+    from engine.validation import validate_design
+
+    r_top = ResistorModel(
+        ref_des="R_TOP",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(2000.0, "ohm", tolerance_pct=1, uncertainty_abs=10.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r_bot = ResistorModel(
+        ref_des="R_BOT",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(2000.0, "ohm", tolerance_pct=1, uncertainty_abs=10.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    vin = Quantity(10.0, "V", tolerance_pct=1, uncertainty_abs=0.05)
+
+    vout_res = solve_voltage_divider(vin, r_top, r_bot)
+    assert vout_res.status is EpistemicStatus.COMPUTED
+    assert vout_res.quantity is not None
+
+    divider_node = ComponentModel(
+        ref_des="DIV_MID",
+        parameters=(
+            ComponentParameter("v_out", vout_res.quantity, status=vout_res.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="v_out",
+                maximum=Quantity(6.0, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(divider_node, "v_out", "v_out")
+    assert verdict.status is EpistemicStatus.COMPUTED
+
+    models = (r_top, r_bot, divider_node)
+    verdicts = (verdict,)
+    solver_results = (vout_res,)
+
+    analysis1 = analyze_design(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        target="full_pipeline_evidence",
+    )
+    analysis2 = analyze_design(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        target="full_pipeline_evidence",
+    )
+    assert analysis1.analysis_id == analysis2.analysis_id
+    assert analysis1.provenance == analysis2.provenance
+
+    val1 = validate_design(
+        models,
+        verdicts,
+        solver_results,
+        analysis1,
+        target="full_pipeline_evidence",
+    )
+    val2 = validate_design(
+        models,
+        verdicts,
+        solver_results,
+        analysis2,
+        target="full_pipeline_evidence",
+    )
+    assert val1.target == "full_pipeline_evidence"
+    assert val1.provenance == val2.provenance
+
+    bundle1 = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis1,),
+        validations=(val1,),
+    )
+    bundle2 = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis2,),
+        validations=(val2,),
+    )
+    assert len(bundle1.records) > 0
+    assert len(bundle1.records) == len(bundle2.records)
