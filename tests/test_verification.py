@@ -1267,3 +1267,24 @@ def test_two_sided_operating_limit_bounds() -> None:
     assert verify_operating_limit(low_comp, "v_rail", "v_rail").status is EpistemicStatus.VIOLATION
     assert verify_operating_limit(ok_comp, "v_rail", "v_rail").status is EpistemicStatus.COMPUTED
     assert verify_operating_limit(high_comp, "v_rail", "v_rail").status is EpistemicStatus.VIOLATION
+
+
+def test_missing_parameter_or_limit_name() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp = ComponentModel(
+        ref_des="U_PARTIAL",
+        parameters=(
+            ComponentParameter("v_in", Quantity(5.0, "V", tolerance_pct=1, uncertainty_abs=0.01), status=EpistemicStatus.COMPUTED),
+        ),
+        operating_limits=(
+            OperatingLimit("v_in", maximum=Quantity(5.5, "V", tolerance_pct=0, uncertainty_abs=0), status=EpistemicStatus.COMPUTED),
+        ),
+    )
+
+    missing_param_verdict = verify_operating_limit(comp, "v_missing", "v_in")
+    missing_limit_verdict = verify_operating_limit(comp, "v_in", "v_missing_limit")
+
+    assert missing_param_verdict.status is EpistemicStatus.NOT_MODELED
+    assert missing_limit_verdict.status is EpistemicStatus.NOT_MODELED
