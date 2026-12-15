@@ -1669,3 +1669,50 @@ def test_missing_parameter_lookup() -> None:
         pass
     else:
         assert verdict.status is EpistemicStatus.NOT_MODELED
+
+
+def test_minimum_operating_limit_and_tolerance_bounds() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp_ok = ComponentModel(
+        ref_des="U_MIN_LIMIT_OK",
+        parameters=(
+            ComponentParameter(
+                "v_rail",
+                Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_rail_min",
+                minimum=Quantity(3.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    comp_low = ComponentModel(
+        ref_des="U_MIN_LIMIT_LOW",
+        parameters=(
+            ComponentParameter(
+                "v_rail",
+                Quantity(1.8, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_rail_min",
+                minimum=Quantity(3.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict_ok = verify_operating_limit(comp_ok, "v_rail", "v_rail_min")
+    verdict_low = verify_operating_limit(comp_low, "v_rail", "v_rail_min")
+
+    assert verdict_ok.status is EpistemicStatus.COMPUTED
+    assert verdict_low.status is EpistemicStatus.VIOLATION
