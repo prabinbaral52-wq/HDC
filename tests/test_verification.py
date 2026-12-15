@@ -914,3 +914,84 @@ def test_full_pipeline_to_validation_and_evidence_bundle() -> None:
     )
     assert len(bundle1.records) > 0
     assert len(bundle1.records) == len(bundle2.records)
+
+
+def test_violation_flow_through_validation_and_evidence_bundle() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.evidence import build_evidence_bundle
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers.electrical import solve_voltage_divider
+    from engine.validation import validate_design
+
+    r_top = ResistorModel(
+        ref_des="R_TOP_V",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(1000.0, "ohm", tolerance_pct=1, uncertainty_abs=5.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r_bot = ResistorModel(
+        ref_des="R_BOT_V",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(10000.0, "ohm", tolerance_pct=1, uncertainty_abs=50.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    vin = Quantity(11.0, "V", tolerance_pct=1, uncertainty_abs=0.05)
+
+    vout_res = solve_voltage_divider(vin, r_top, r_bot)
+    assert vout_res.status is EpistemicStatus.COMPUTED
+    assert vout_res.quantity is not None
+    assert vout_res.quantity.nominal == pytest.approx(10.0)
+
+    over_node = ComponentModel(
+        ref_des="OVER_NODE",
+        parameters=(
+            ComponentParameter("v_out", vout_res.quantity, status=vout_res.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="v_out",
+                maximum=Quantity(6.0, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(over_node, "v_out", "v_out")
+    assert verdict.status is EpistemicStatus.VIOLATION
+
+    models = (r_top, r_bot, over_node)
+    verdicts = (verdict,)
+    solver_results = (vout_res,)
+
+    analysis = analyze_design(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        target="violation_pipeline_check",
+    )
+    val = validate_design(
+        models,
+        verdicts,
+        solver_results,
+        analysis,
+        target="violation_pipeline_check",
+    )
+    bundle = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis,),
+        validations=(val,),
+    )
+
+    assert any(rec.status is EpistemicStatus.VIOLATION for rec in bundle.records)
+    assert len(bundle.records) > 0
