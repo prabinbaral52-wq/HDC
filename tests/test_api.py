@@ -153,3 +153,73 @@ def test_api_models_are_immutable_and_keep_tolerance_separate() -> None:
     assert result.quantity.tolerance_pct == pytest.approx(21.275)
     assert result.quantity.uncertainty_abs == pytest.approx(0.2342)
     assert result.quantity.tolerance_pct != result.quantity.uncertainty_abs
+
+
+def test_public_api_end_to_end_flow() -> None:
+    import api
+    from api import (
+        ComponentModel,
+        ComponentParameter,
+        EpistemicStatus,
+        OperatingLimit,
+        Quantity,
+        ResistorModel,
+        build_evidence_bundle,
+        solve_resistor_power,
+        validate_models,
+        validate_solver_results,
+        validate_verdicts,
+        verify_component_operating_limits,
+    )
+
+    resistor = ResistorModel(
+        ref_des="R_API_1",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(100.0, "ohm", tolerance_pct=1.0, uncertainty_abs=0.5),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        datasheet_status=EpistemicStatus.COMPUTED,
+    )
+    comp = ComponentModel(
+        ref_des="R_API_1",
+        parameters=(
+            ComponentParameter(
+                "current_draw",
+                Quantity(0.05, "A", tolerance_pct=1.0, uncertainty_abs=0.001),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "current_draw",
+                maximum=Quantity(0.10, "A", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    model_val = validate_models((comp,))
+    assert model_val.status is EpistemicStatus.NOT_MODELED
+
+    verdicts = verify_component_operating_limits(comp)
+    verdict_val = validate_verdicts(verdicts, target="R_API_1")
+    assert verdict_val.status is EpistemicStatus.COMPUTED
+
+    power_res = solve_resistor_power(
+        resistor,
+        Quantity(0.05, "A", tolerance_pct=1.0, uncertainty_abs=0.001),
+        current_status=EpistemicStatus.COMPUTED,
+    )
+    solver_val = validate_solver_results((power_res,))
+    assert solver_val.status is EpistemicStatus.NOT_MODELED
+
+    bundle = build_evidence_bundle(
+        models=(comp,),
+        verdicts=verdicts,
+        solver_results=(power_res,),
+    )
+    assert len(bundle.records) >= 3
+    assert hasattr(api, "__all__")
