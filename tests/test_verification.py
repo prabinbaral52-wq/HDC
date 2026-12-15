@@ -611,3 +611,78 @@ def test_multi_limit_component_verification_flows_to_analysis() -> None:
     assert len(dict(report1.provenance).get("verification_verdicts", ())) == 2
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_rc_time_constant_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import (
+        CapacitorModel,
+        ComponentModel,
+        ComponentParameter,
+        OperatingLimit,
+        ResistorModel,
+    )
+    from engine.solvers.electrical import solve_rc_time_constant
+
+    r_timing = ResistorModel(
+        ref_des="R_TIMING",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(10_000.0, "ohm", tolerance_pct=1, uncertainty_abs=50.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    c_timing = CapacitorModel(
+        ref_des="C_TIMING",
+        parameters=(
+            ComponentParameter(
+                "capacitance",
+                Quantity(100e-9, "F", tolerance_pct=5, uncertainty_abs=5e-9),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    tau_res = solve_rc_time_constant(r_timing, c_timing)
+    assert tau_res.status is EpistemicStatus.COMPUTED
+    assert tau_res.quantity is not None
+    assert tau_res.quantity.nominal == pytest.approx(1e-3)
+
+    timing_stage = ComponentModel(
+        ref_des="RC_STAGE_1",
+        parameters=(
+            ComponentParameter("tau", tau_res.quantity, status=tau_res.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="tau",
+                maximum=Quantity(5e-3, "s", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(timing_stage, "tau", "tau")
+    assert verdict.status is EpistemicStatus.COMPUTED
+
+    report1 = analyze_design(
+        models=(r_timing, c_timing, timing_stage),
+        verdicts=(verdict,),
+        solver_results=(tau_res,),
+        target="rc_time_constant_flow",
+    )
+    report2 = analyze_design(
+        models=(r_timing, c_timing, timing_stage),
+        verdicts=(verdict,),
+        solver_results=(tau_res,),
+        target="rc_time_constant_flow",
+    )
+
+    assert report1.target == "rc_time_constant_flow"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert len(dict(report1.provenance).get("solver_results", ())) == 1
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
