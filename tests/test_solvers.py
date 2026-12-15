@@ -14,6 +14,8 @@ from engine.solvers import (
     SolverResult,
     solve_inductor_energy,
     solve_ohm_current,
+    solve_ohm_resistance,
+    solve_ohm_voltage,
     solve_rc_time_constant,
     solve_resistor_power,
 )
