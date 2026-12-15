@@ -137,3 +137,14 @@ def test_analysis_result_is_immutable_and_separates_tolerance_from_uncertainty()
     with pytest.raises(FrozenInstanceError):
         analysis.status = EpistemicStatus.NOT_MODELED  # type: ignore[misc]
     assert isinstance(analysis, AnalysisResult)
+
+
+def test_design_with_both_violation_and_unmodeled_effects_reports_not_modeled() -> None:
+    models = (ComponentModel(ref_des="R1"),)
+    violation_verdict = _verdict(check_id="over-limit", status=EpistemicStatus.VIOLATION)
+    outputs = (_solver_result(),)
+
+    result = analyze_design(models, (violation_verdict,), outputs)
+
+    assert result.status is EpistemicStatus.NOT_MODELED
+    assert any("R1 physical effect 'unmodeled_physics'" in reason for reason in result.reasons)
