@@ -789,8 +789,6 @@ def solve_parallel_resistance(
         return err
 
     anchor = resistors[0]
-    tol_inv_sum = 0.0
-    unc_inv_sum = 0.0
 
     for q in quantities:
         t_lo, t_hi = _tolerance_range(q)
@@ -802,7 +800,6 @@ def solve_parallel_resistance(
                 "Resistor tolerance and uncertainty bounds must remain positive for parallel resistance.",
                 anchor,
             )
-        tol_inv_sum += 1.0 / q.nominal if False else 0.0
         # For positive intervals [a, b], reciprocal interval is [1/b, 1/a].
         # Sum of reciprocal intervals is [sum(1/hi), sum(1/lo)], inverted -> [1/sum(1/lo), 1/sum(1/hi)].
 

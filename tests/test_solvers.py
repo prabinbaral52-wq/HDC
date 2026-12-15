@@ -335,3 +335,33 @@ def test_current_divider_computes_branch_current_and_rejects_invalid_inputs() ->
         resistance=Quantity(5.0, "ohm", tolerance_pct=0, uncertainty_abs=10.0),
     )
     assert solve_current_divider(itot, wide_unc_branch, r_other).status is EpistemicStatus.NOT_MODELED
+
+
+def test_dividers_flow_into_validation_and_evidence_bundle() -> None:
+    from engine.evidence.records import build_evidence_bundle
+    from engine.validation.results import validate_solver_results
+
+    vin = Quantity(12.0, "V", tolerance_pct=1.0, uncertainty_abs=0.05)
+    r_top = _resistor(
+        ref_des="R_TOP",
+        resistance=Quantity(200.0, "ohm", tolerance_pct=1.0, uncertainty_abs=0.5),
+    )
+    r_bot = _resistor(
+        ref_des="R_BOT",
+        resistance=Quantity(200.0, "ohm", tolerance_pct=1.0, uncertainty_abs=0.5),
+    )
+    v_div = solve_voltage_divider(vin, r_top, r_bot, ref_des="DIV_1")
+    i_div = solve_current_divider(
+        Quantity(0.06, "A", tolerance_pct=1.0, uncertainty_abs=0.001),
+        r_top,
+        r_bot,
+        ref_des="IDIV_1",
+    )
+
+    val = validate_solver_results((v_div, i_div))
+    assert val.status is EpistemicStatus.NOT_MODELED
+
+    bundle = build_evidence_bundle(solver_results=(v_div, i_div))
+    assert len(bundle.records) == 2
+    assert {rec.status for rec in bundle.records} == {EpistemicStatus.COMPUTED}
+    assert v_div.audit_verdict.check_id == f"voltage-divider:{v_div.result_sha256}"
