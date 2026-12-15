@@ -1816,3 +1816,38 @@ def test_bounded_window_min_and_max_limits() -> None:
     assert verdict_in_window.status is EpistemicStatus.COMPUTED
     assert verdict_below_min.status is EpistemicStatus.VIOLATION
     assert verdict_above_max.status is EpistemicStatus.VIOLATION
+
+
+def test_unbounded_operating_limit_not_modeled() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    try:
+        OperatingLimit(
+            "v_rail_unbounded",
+            status=EpistemicStatus.COMPUTED,
+        )
+    except ValueError as exc:
+        assert "NOT_MODELED" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for unbounded OperatingLimit with COMPUTED status")
+
+    comp_not_modeled = ComponentModel(
+        ref_des="U_UNBOUNDED_LIMIT",
+        parameters=(
+            ComponentParameter(
+                "v_rail",
+                Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_rail_unbounded",
+                status=EpistemicStatus.NOT_MODELED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(comp_not_modeled, "v_rail", "v_rail_unbounded")
+    assert verdict.status is EpistemicStatus.NOT_MODELED
