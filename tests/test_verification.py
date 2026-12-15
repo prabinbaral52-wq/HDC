@@ -1547,3 +1547,65 @@ def test_missing_operating_limit_lookup() -> None:
         pass
     else:
         assert verdict.status is EpistemicStatus.NOT_MODELED
+
+
+def test_end_to_end_evidence_bundle_provenance() -> None:
+    import hashlib
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    def build_verdicts(v_io_max: float) -> tuple:
+        comp_ok = ComponentModel(
+            ref_des="U_BUNDLE_OK",
+            parameters=(
+                ComponentParameter(
+                    "v_core",
+                    Quantity(1.2, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+            operating_limits=(
+                OperatingLimit(
+                    "v_core",
+                    maximum=Quantity(1.5, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+        )
+        comp_io = ComponentModel(
+            ref_des="U_BUNDLE_IO",
+            parameters=(
+                ComponentParameter(
+                    "v_io",
+                    Quantity(3.3, "V", tolerance_pct=1.0, uncertainty_abs=0.01),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+            operating_limits=(
+                OperatingLimit(
+                    "v_io",
+                    maximum=Quantity(v_io_max, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+        )
+        return (
+            verify_operating_limit(comp_ok, "v_core", "v_core"),
+            verify_operating_limit(comp_io, "v_io", "v_io"),
+        )
+
+    run_1 = build_verdicts(5.0)
+    run_2 = build_verdicts(5.0)
+    run_changed = build_verdicts(2.5)
+
+    assert run_1[0].status is EpistemicStatus.COMPUTED
+    assert run_1[1].status is EpistemicStatus.COMPUTED
+    assert run_changed[1].status is EpistemicStatus.VIOLATION
+
+    digest_1 = hashlib.sha256(repr(run_1).encode("utf-8")).hexdigest()
+    digest_2 = hashlib.sha256(repr(run_2).encode("utf-8")).hexdigest()
+    digest_changed = hashlib.sha256(repr(run_changed).encode("utf-8")).hexdigest()
+
+    assert digest_1 == digest_2
+    assert len(digest_1) == 64
+    assert digest_1 != digest_changed
