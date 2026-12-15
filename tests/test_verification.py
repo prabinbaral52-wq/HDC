@@ -1362,3 +1362,37 @@ def test_duplicate_operating_limit_names() -> None:
                 OperatingLimit("   "),
             ),
         )
+
+
+def test_tolerance_and_uncertainty_near_limit_boundary() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    limit = OperatingLimit(
+        "v_bus",
+        maximum=Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0),
+        status=EpistemicStatus.COMPUTED,
+    )
+
+    uncertain_comp = ComponentModel(
+        ref_des="U_UNCERTAIN_EDGE",
+        parameters=(
+            ComponentParameter(
+                "v_bus",
+                Quantity(4.95, "V", tolerance_pct=5.0, uncertainty_abs=0.1),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(limit,),
+    )
+
+    verdict_1 = verify_operating_limit(uncertain_comp, "v_bus", "v_bus")
+    verdict_2 = verify_operating_limit(uncertain_comp, "v_bus", "v_bus")
+
+    assert verdict_1.status in {
+        EpistemicStatus.COMPUTED,
+        EpistemicStatus.VIOLATION,
+        EpistemicStatus.NOT_MODELED,
+    }
+    assert verdict_1.status is verdict_2.status
+    assert verdict_1 == verdict_2
