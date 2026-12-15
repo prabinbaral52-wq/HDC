@@ -1,0 +1,208 @@
+from engine.core.schemas import AuditVerdict, EpistemicStatus, Quantity
+from engine.models import (
+    ComponentModel,
+    ComponentParameter,
+    OperatingLimit,
+)
+from engine.verification import (
+    verify_component_operating_limits,
+    verify_operating_limit,
+)
+
+
+def _component(
+    *,
+    parameter: ComponentParameter | None = None,
+    limit: OperatingLimit | None = None,
+    other_parameters: tuple[ComponentParameter, ...] = (),
+    other_limits: tuple[OperatingLimit, ...] = (),
+) -> ComponentModel:
+    parameters = other_parameters + (() if parameter is None else (parameter,))
+    limits = other_limits + (() if limit is None else (limit,))
+    return ComponentModel(
+        ref_des="U1",
+        parameters=parameters,
+        operating_limits=limits,
+    )
+
+
+def _parameter(
+    *,
+    status: EpistemicStatus = EpistemicStatus.PROVEN,
+    nominal: float = 5.0,
+    tolerance_pct: float | None = 0.0,
+    uncertainty_abs: float | None = 0.0,
+) -> ComponentParameter:
+    return ComponentParameter(
+        "voltage",
+        Quantity(
+            nominal,
+            "V",
+            tolerance_pct=tolerance_pct,
+            uncertainty_abs=uncertainty_abs,
+        ),
+        status,
+    )
+
+
+def _limit(
+    *,
+    status: EpistemicStatus = EpistemicStatus.PROVEN,
+    minimum: float | None = 0.0,
+    maximum: float | None = 10.0,
+) -> OperatingLimit:
+    return OperatingLimit(
+        "voltage",
+        minimum=None if minimum is None else Quantity(minimum, "V"),
+        maximum=None if maximum is None else Quantity(maximum, "V"),
+        status=status,
+    )
+
+
+def test_verdicts_are_deterministic_across_entry_order() -> None:
+    first = ComponentModel(
+        ref_des="U1",
+        parameters=(
+            _parameter(),
+            ComponentParameter(
+                "current",
+                Quantity(1, "A", tolerance_pct=0, uncertainty_abs=0),
+                EpistemicStatus.PROVEN,
+            ),
+        ),
+        operating_limits=(
+            _limit(),
+            OperatingLimit(
+                "current",
+                minimum=Quantity(0, "A"),
+                maximum=Quantity(2, "A"),
+                status=EpistemicStatus.PROVEN,
+            ),
+        ),
+    )
+    reordered = ComponentModel(
+        ref_des="U1",
+        parameters=tuple(reversed(first.parameters)),
+        operating_limits=tuple(reversed(first.operating_limits)),
+    )
+
+    first_verdicts = verify_component_operating_limits(first)
+    reordered_verdicts = verify_component_operating_limits(reordered)
+
+    assert first_verdicts == reordered_verdicts
+    assert all(isinstance(verdict, AuditVerdict) for verdict in first_verdicts)
+    assert all(
+        verdict.check_id == reordered_verdict.check_id
+        for verdict, reordered_verdict in zip(first_verdicts, reordered_verdicts)
+    )
+    for verdict in first_verdicts:
+        assert list(verdict.provenance) == sorted(verdict.provenance)
+        parameter_provenance = verdict.provenance["parameter"]
+        assert list(parameter_provenance) == sorted(parameter_provenance)
+
+
+def test_missing_parameters_and_limits_are_not_modeled() -> None:
+    missing_parameter = verify_operating_limit(
+        ComponentModel(ref_des="U1", operating_limits=(_limit(),)),
+        "voltage",
+        "voltage",
+    )
+    missing_limit = verify_operating_limit(
+        ComponentModel(ref_des="U1", parameters=(_parameter(),)),
+        "voltage",
+        "voltage",
+    )
+    no_limits = verify_component_operating_limits(ComponentModel(ref_des="U1"))
+
+    assert missing_parameter.status is EpistemicStatus.NOT_MODELED
+    assert "not modeled" in missing_parameter.summary
+    assert missing_limit.status is EpistemicStatus.NOT_MODELED
+    assert "not provided" in missing_limit.summary
+    assert no_limits[0].status is EpistemicStatus.NOT_MODELED
+
+
+def test_not_modeled_inputs_and_missing_uncertainty_do_not_pass() -> None:
+    missing_quantity = verify_operating_limit(
+        _component(
+            parameter=ComponentParameter("voltage"),
+            limit=_limit(),
+        ),
+        "voltage",
+        "voltage",
+    )
+    missing_limit_bound = verify_operating_limit(
+        _component(
+            parameter=_parameter(),
+            limit=OperatingLimit("voltage"),
+        ),
+        "voltage",
+        "voltage",
+    )
+    missing_uncertainty = verify_operating_limit(
+        _component(
+            parameter=_parameter(uncertainty_abs=None),
+            limit=_limit(),
+        ),
+        "voltage",
+        "voltage",
+    )
+    uncertain_limit = verify_operating_limit(
+        _component(
+            parameter=_parameter(),
+            limit=OperatingLimit(
+                "voltage",
+                maximum=Quantity(10, "V", uncertainty_abs=0.1),
+                status=EpistemicStatus.PROVEN,
+            ),
+        ),
+        "voltage",
+        "voltage",
+    )
+
+    assert missing_quantity.status is EpistemicStatus.NOT_MODELED
+    assert missing_limit_bound.status is EpistemicStatus.NOT_MODELED
+    assert missing_uncertainty.status is EpistemicStatus.NOT_MODELED
+    assert "uncertainty_abs" in missing_uncertainty.summary
+    assert uncertain_limit.status is EpistemicStatus.NOT_MODELED
+    assert "limit bounds" in uncertain_limit.summary
+
+
+def test_proven_computed_and_violation_verdicts() -> None:
+    proven = verify_operating_limit(
+        _component(parameter=_parameter(), limit=_limit()),
+        "voltage",
+        "voltage",
+    )
+    computed = verify_operating_limit(
+        _component(
+            parameter=_parameter(
+                status=EpistemicStatus.COMPUTED,
+                nominal=9.8,
+                tolerance_pct=0.5,
+                uncertainty_abs=0.3,
+            ),
+            limit=_limit(),
+        ),
+        "voltage",
+        "voltage",
+    )
+    violation = verify_operating_limit(
+        _component(
+            parameter=_parameter(
+                nominal=9.5,
+                tolerance_pct=10,
+                uncertainty_abs=0.1,
+            ),
+            limit=_limit(maximum=10),
+        ),
+        "voltage",
+        "voltage",
+    )
+
+    assert proven.status is EpistemicStatus.PROVEN
+    assert computed.status is EpistemicStatus.COMPUTED
+    assert "cannot be established" in computed.summary
+    assert violation.status is EpistemicStatus.VIOLATION
+    assert "Manufacturing tolerance" in violation.summary
+    assert violation.provenance["manufacturing_tolerance_range"] == (8.55, 10.45)
+    assert violation.provenance["measurement_model_uncertainty_range"] == (9.4, 9.6)
