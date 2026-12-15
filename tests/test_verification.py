@@ -1716,3 +1716,70 @@ def test_minimum_operating_limit_and_tolerance_bounds() -> None:
 
     assert verdict_ok.status is EpistemicStatus.COMPUTED
     assert verdict_low.status is EpistemicStatus.VIOLATION
+
+
+def test_zero_and_negative_operating_limit_bounds() -> None:
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+
+    comp_zero_ok = ComponentModel(
+        ref_des="U_ZERO_BOUND_OK",
+        parameters=(
+            ComponentParameter(
+                "i_sense",
+                Quantity(0.25, "A", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "i_sense_floor",
+                minimum=Quantity(0.0, "A", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    comp_neg_ok = ComponentModel(
+        ref_des="U_NEG_BOUND_OK",
+        parameters=(
+            ComponentParameter(
+                "v_bias",
+                Quantity(-12.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_bias_max",
+                maximum=Quantity(-5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    comp_neg_violation = ComponentModel(
+        ref_des="U_NEG_BOUND_VIOLATION",
+        parameters=(
+            ComponentParameter(
+                "v_bias",
+                Quantity(-2.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "v_bias_max",
+                maximum=Quantity(-5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict_zero = verify_operating_limit(comp_zero_ok, "i_sense", "i_sense_floor")
+    verdict_neg_ok = verify_operating_limit(comp_neg_ok, "v_bias", "v_bias_max")
+    verdict_neg_violation = verify_operating_limit(comp_neg_violation, "v_bias", "v_bias_max")
+
+    assert verdict_zero.status is EpistemicStatus.COMPUTED
+    assert verdict_neg_ok.status is EpistemicStatus.COMPUTED
+    assert verdict_neg_violation.status is EpistemicStatus.VIOLATION
