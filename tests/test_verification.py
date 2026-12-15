@@ -734,3 +734,78 @@ def test_inductor_energy_to_verification_and_analysis_flow() -> None:
     assert len(dict(report1.provenance).get("solver_results", ())) == 1
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_ohms_law_solvers_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers.electrical import (
+        solve_ohm_current,
+        solve_ohm_resistance,
+        solve_ohm_voltage,
+    )
+
+    r_ohm = ResistorModel(
+        ref_des="R_OHM",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(1000.0, "ohm", tolerance_pct=1, uncertainty_abs=5.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    v_qty = Quantity(5.0, "V", tolerance_pct=1, uncertainty_abs=0.02)
+    i_qty = Quantity(0.005, "A", tolerance_pct=1, uncertainty_abs=0.00002)
+
+    v_res = solve_ohm_voltage(r_ohm, i_qty)
+    assert v_res.status is EpistemicStatus.COMPUTED
+    assert v_res.quantity is not None
+    assert v_res.quantity.nominal == pytest.approx(5.0)
+
+    i_res = solve_ohm_current(r_ohm, v_qty)
+    assert i_res.status is EpistemicStatus.COMPUTED
+    assert i_res.quantity is not None
+    assert i_res.quantity.nominal == pytest.approx(0.005)
+
+    r_res = solve_ohm_resistance(v_qty, i_qty, ref_des="R_CALC")
+    assert r_res.status is EpistemicStatus.COMPUTED
+    assert r_res.quantity is not None
+    assert r_res.quantity.nominal == pytest.approx(1000.0)
+
+    bus_node = ComponentModel(
+        ref_des="BUS_5V",
+        parameters=(
+            ComponentParameter("v_bus", v_res.quantity, status=v_res.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="v_bus",
+                maximum=Quantity(12.0, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(bus_node, "v_bus", "v_bus")
+    assert verdict.status is EpistemicStatus.COMPUTED
+
+    report1 = analyze_design(
+        models=(r_ohm, bus_node),
+        verdicts=(verdict,),
+        solver_results=(v_res, i_res, r_res),
+        target="ohms_law_flow",
+    )
+    report2 = analyze_design(
+        models=(r_ohm, bus_node),
+        verdicts=(verdict,),
+        solver_results=(v_res, i_res, r_res),
+        target="ohms_law_flow",
+    )
+
+    assert report1.target == "ohms_law_flow"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert len(dict(report1.provenance).get("solver_results", ())) == 3
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
