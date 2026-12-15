@@ -365,3 +365,36 @@ def test_dividers_flow_into_validation_and_evidence_bundle() -> None:
     assert len(bundle.records) == 2
     assert {rec.status for rec in bundle.records} == {EpistemicStatus.COMPUTED}
     assert v_div.audit_verdict.check_id == f"voltage-divider:{v_div.result_sha256}"
+
+
+def test_solver_unit_mismatches_and_zero_or_negative_boundaries() -> None:
+    wrong_unit_current = solve_ohm_current(
+        _resistor(resistance=Quantity(100, "ohm", tolerance_pct=1, uncertainty_abs=1)),
+        Quantity(5.0, "A", tolerance_pct=1, uncertainty_abs=0.05),
+    )
+    assert wrong_unit_current.status is EpistemicStatus.NOT_MODELED
+    assert "unit" in wrong_unit_current.summary.lower()
+
+    zero_nominal_voltage = solve_ohm_current(
+        _resistor(resistance=Quantity(100, "ohm", tolerance_pct=1, uncertainty_abs=1)),
+        Quantity(0.0, "V", tolerance_pct=5, uncertainty_abs=0.01),
+    )
+    assert zero_nominal_voltage.status is EpistemicStatus.COMPUTED
+    assert zero_nominal_voltage.quantity is not None
+    assert zero_nominal_voltage.quantity.nominal == pytest.approx(0.0)
+
+    missing_inductor_unc = solve_inductor_energy(
+        InductorModel(
+            ref_des="L1",
+            parameters=(
+                ComponentParameter(
+                    "inductance",
+                    Quantity(0.01, "H", tolerance_pct=5, uncertainty_abs=0.001),
+                    EpistemicStatus.PROVEN,
+                ),
+            ),
+        ),
+        Quantity(2.0, "A", tolerance_pct=5),
+    )
+    assert missing_inductor_unc.status is EpistemicStatus.NOT_MODELED
+    assert "uncertainty_abs" in missing_inductor_unc.summary
