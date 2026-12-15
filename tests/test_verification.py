@@ -282,3 +282,80 @@ def test_voltage_divider_to_verification_and_analysis_flow() -> None:
     assert report1.analysis_id == report2.analysis_id
     prov_keys = {key for key, _ in report1.provenance}
     assert {"component_models", "solver_results", "verification_verdicts"} <= prov_keys
+
+
+def test_voltage_divider_limit_violation_flows_to_analysis() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers import solve_voltage_divider
+
+    r_top = ResistorModel(
+        ref_des="R1",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(100.0, "ohm", tolerance_pct=1, uncertainty_abs=0.5),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r_bot = ResistorModel(
+        ref_des="R2",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(900.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    v_div = solve_voltage_divider(
+        Quantity(10.0, "V", tolerance_pct=1, uncertainty_abs=0.05),
+        r_top,
+        r_bot,
+        ref_des="V_out",
+    )
+    assert v_div.status is EpistemicStatus.COMPUTED
+    assert v_div.quantity is not None
+    assert v_div.quantity.nominal == pytest.approx(9.0)
+
+    adc_input = ComponentModel(
+        ref_des="U1_ADC",
+        parameters=(
+            ComponentParameter("vin_sense", v_div.quantity, status=v_div.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="vin_sense",
+                maximum=Quantity(5.0, "V", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(adc_input, "vin_sense", "vin_sense")
+    assert verdict.status is EpistemicStatus.VIOLATION
+
+    report = analyze_design(
+        models=(r_top, r_bot, adc_input),
+        verdicts=(verdict,),
+        solver_results=(v_div,),
+        target="divider_violation_check",
+    )
+    assert report.target == "divider_violation_check"
+    assert report.status is EpistemicStatus.NOT_MODELED
+    assert len(report.reasons) > 0
+    verdict_ids = dict(report.provenance).get("verification_verdicts", ())
+    assert len(verdict_ids) == 1
+    assert len(verdict_ids[0]) == 64
+
+    report_repeat = analyze_design(
+        models=(r_top, r_bot, adc_input),
+        verdicts=(verdict,),
+        solver_results=(v_div,),
+        target="divider_violation_check",
+    )
+    assert report.analysis_id == report_repeat.analysis_id
+    assert report.provenance == report_repeat.provenance
