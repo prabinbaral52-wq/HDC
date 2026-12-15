@@ -478,3 +478,77 @@ def test_resistor_power_to_verification_and_analysis_flow() -> None:
     assert len(dict(report1.provenance).get("solver_results", ())) == 1
     assert report1.analysis_id == report2.analysis_id
     assert report1.provenance == report2.provenance
+
+
+def test_series_and_parallel_resistance_to_verification_and_analysis_flow() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit, ResistorModel
+    from engine.solvers.electrical import solve_parallel_resistance, solve_series_resistance
+
+    r1 = ResistorModel(
+        ref_des="R1",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(100.0, "ohm", tolerance_pct=1, uncertainty_abs=0.5),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+    r2 = ResistorModel(
+        ref_des="R2",
+        parameters=(
+            ComponentParameter(
+                "resistance",
+                Quantity(200.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    r_series = solve_series_resistance((r1, r2), ref_des="R_SER")
+    assert r_series.status is EpistemicStatus.COMPUTED
+    assert r_series.quantity is not None
+    assert r_series.quantity.nominal == pytest.approx(300.0)
+
+    r_parallel = solve_parallel_resistance((r1, r2), ref_des="R_PAR")
+    assert r_parallel.status is EpistemicStatus.COMPUTED
+    assert r_parallel.quantity is not None
+    assert r_parallel.quantity.nominal == pytest.approx(200.0 / 3.0)
+
+    sense_node = ComponentModel(
+        ref_des="U3_LOAD",
+        parameters=(
+            ComponentParameter("r_path", r_parallel.quantity, status=r_parallel.status),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="r_path",
+                maximum=Quantity(100.0, "ohm", tolerance_pct=0, uncertainty_abs=0),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(sense_node, "r_path", "r_path")
+    assert verdict.status is EpistemicStatus.COMPUTED
+
+    report1 = analyze_design(
+        models=(r1, r2, sense_node),
+        verdicts=(verdict,),
+        solver_results=(r_series, r_parallel),
+        target="series_parallel_resistance_flow",
+    )
+    report2 = analyze_design(
+        models=(r1, r2, sense_node),
+        verdicts=(verdict,),
+        solver_results=(r_series, r_parallel),
+        target="series_parallel_resistance_flow",
+    )
+
+    assert report1.target == "series_parallel_resistance_flow"
+    assert report1.status is EpistemicStatus.NOT_MODELED
+    assert len(dict(report1.provenance).get("solver_results", ())) == 2
+    assert report1.analysis_id == report2.analysis_id
+    assert report1.provenance == report2.provenance
