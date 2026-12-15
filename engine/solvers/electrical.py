@@ -836,3 +836,202 @@ def solve_parallel_resistance(
             "uncertainty_range": (unc_lo, unc_hi),
         },
     )
+
+
+def _positive_interval(
+    bounds: tuple[float, float],
+    label: str,
+) -> tuple[tuple[float, float] | None, str | None]:
+    """Ensure both endpoints of an interval are finite and strictly positive."""
+    lo, hi = bounds
+    if not (isfinite(lo) and isfinite(hi)):
+        return None, f"{label} bounds must be finite."
+    if lo <= 0.0 or hi <= 0.0:
+        return None, f"{label} bounds must remain strictly positive."
+    return (lo, hi), None
+
+
+def _divide_positive_intervals(
+    numer: tuple[float, float],
+    denom: tuple[float, float],
+) -> tuple[float, float]:
+    """Divide positive interval [n_lo, n_hi] by positive interval [d_lo, d_hi]."""
+    n_lo, n_hi = numer
+    d_lo, d_hi = denom
+    return (n_lo / d_hi, n_hi / d_lo)
+
+
+def solve_voltage_divider(
+    source_voltage: Quantity,
+    resistor_top: ResistorModel,
+    resistor_bottom: ResistorModel,
+    *,
+    ref_des: str = "V_div",
+    source_voltage_status: EpistemicStatus = EpistemicStatus.COMPUTED,
+) -> SolverResult:
+    """Compute unloaded voltage divider V_out = V_in * R_bottom / (R_top + R_bottom)."""
+    solver = "voltage-divider"
+    inputs = (
+        ("source_voltage", source_voltage, "V", source_voltage_status),
+        ("resistor_top.resistance", resistor_top.resistance, "ohm", None),
+        ("resistor_bottom.resistance", resistor_bottom.resistance, "ohm", None),
+    )
+    missing = _input_problem(inputs)
+    if missing is not None:
+        return _not_modeled(solver, ref_des, missing, resistor_top, resistor_bottom)
+
+    assert resistor_top.resistance.quantity is not None
+    assert resistor_bottom.resistance.quantity is not None
+    r_top_q = resistor_top.resistance.quantity
+    r_bot_q = resistor_bottom.resistance.quantity
+
+    for label, bounds in (
+        ("Top resistor tolerance range", _tolerance_range(r_top_q)),
+        ("Top resistor uncertainty range", _uncertainty_range(r_top_q)),
+        ("Bottom resistor tolerance range", _tolerance_range(r_bot_q)),
+        ("Bottom resistor uncertainty range", _uncertainty_range(r_bot_q)),
+    ):
+        valid, reason = _positive_interval(bounds, label)
+        if valid is None:
+            assert reason is not None
+            return _not_modeled(solver, ref_des, reason, resistor_top, resistor_bottom)
+
+    v_tol = _tolerance_range(source_voltage)
+    v_unc = _uncertainty_range(source_voltage)
+    rt_tol = _tolerance_range(r_top_q)
+    rt_unc = _uncertainty_range(r_top_q)
+    rb_tol = _tolerance_range(r_bot_q)
+    rb_unc = _uncertainty_range(r_bot_q)
+
+    sum_tol = (rt_tol[0] + rb_tol[0], rt_tol[1] + rb_tol[1])
+    sum_unc = (rt_unc[0] + rb_unc[0], rt_unc[1] + rb_unc[1])
+    if sum_tol[0] <= 0.0 or sum_unc[0] <= 0.0:
+        return _not_modeled(
+            solver,
+            ref_des,
+            "Total divider resistance tolerance and uncertainty ranges must remain positive.",
+            resistor_top,
+            resistor_bottom,
+        )
+
+    ratio_tol = _divide_positive_intervals(rb_tol, sum_tol)
+    ratio_unc = _divide_positive_intervals(rb_unc, sum_unc)
+
+    tol_range = (v_tol[0] * ratio_tol[0], v_tol[1] * ratio_tol[1])
+    unc_range = (v_unc[0] * ratio_unc[0], v_unc[1] * ratio_unc[1])
+    nominal = source_voltage.nominal * (r_bot_q.nominal / (r_top_q.nominal + r_bot_q.nominal))
+
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        tol_range,
+        unc_range,
+        "V",
+    )
+    if problem is not None:
+        return _not_modeled(solver, ref_des, problem, resistor_top, resistor_bottom)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Unloaded voltage divider V_out = V_in * R_bottom / (R_top + R_bottom) was computed.",
+        resistor_top,
+        {
+            "source_voltage": _quantity_payload(source_voltage),
+            "resistor_top": _quantity_payload(r_top_q),
+            "resistor_bottom": _quantity_payload(r_bot_q),
+            "tolerance_range": tol_range,
+            "uncertainty_range": unc_range,
+        },
+        second_component=resistor_bottom,
+    )
+
+
+def solve_current_divider(
+    total_current: Quantity,
+    branch_resistor: ResistorModel,
+    other_resistor: ResistorModel,
+    *,
+    ref_des: str = "I_div",
+    total_current_status: EpistemicStatus = EpistemicStatus.COMPUTED,
+) -> SolverResult:
+    """Compute two-branch current divider I_branch = I_total * R_other / (R_branch + R_other)."""
+    solver = "current-divider"
+    inputs = (
+        ("total_current", total_current, "A", total_current_status),
+        ("branch_resistor.resistance", branch_resistor.resistance, "ohm", None),
+        ("other_resistor.resistance", other_resistor.resistance, "ohm", None),
+    )
+    missing = _input_problem(inputs)
+    if missing is not None:
+        return _not_modeled(solver, ref_des, missing, branch_resistor, other_resistor)
+
+    assert branch_resistor.resistance.quantity is not None
+    assert other_resistor.resistance.quantity is not None
+    rb_q = branch_resistor.resistance.quantity
+    ro_q = other_resistor.resistance.quantity
+
+    for label, bounds in (
+        ("Branch resistor tolerance range", _tolerance_range(rb_q)),
+        ("Branch resistor uncertainty range", _uncertainty_range(rb_q)),
+        ("Other resistor tolerance range", _tolerance_range(ro_q)),
+        ("Other resistor uncertainty range", _uncertainty_range(ro_q)),
+    ):
+        valid, reason = _positive_interval(bounds, label)
+        if valid is None:
+            assert reason is not None
+            return _not_modeled(solver, ref_des, reason, branch_resistor, other_resistor)
+
+    i_tol = _tolerance_range(total_current)
+    i_unc = _uncertainty_range(total_current)
+    rb_tol = _tolerance_range(rb_q)
+    rb_unc = _uncertainty_range(rb_q)
+    ro_tol = _tolerance_range(ro_q)
+    ro_unc = _uncertainty_range(ro_q)
+
+    sum_tol = (rb_tol[0] + ro_tol[0], rb_tol[1] + ro_tol[1])
+    sum_unc = (rb_unc[0] + ro_unc[0], rb_unc[1] + ro_unc[1])
+    if sum_tol[0] <= 0.0 or sum_unc[0] <= 0.0:
+        return _not_modeled(
+            solver,
+            ref_des,
+            "Parallel branch sum tolerance and uncertainty ranges must remain positive.",
+            branch_resistor,
+            other_resistor,
+        )
+
+    ratio_tol = _divide_positive_intervals(ro_tol, sum_tol)
+    ratio_unc = _divide_positive_intervals(ro_unc, sum_unc)
+
+    tol_range = (i_tol[0] * ratio_tol[0], i_tol[1] * ratio_tol[1])
+    unc_range = (i_unc[0] * ratio_unc[0], i_unc[1] * ratio_unc[1])
+    nominal = total_current.nominal * (ro_q.nominal / (rb_q.nominal + ro_q.nominal))
+
+    result_quantity, problem = _derived_quantity(
+        nominal,
+        tol_range,
+        unc_range,
+        "A",
+    )
+    if problem is not None:
+        return _not_modeled(solver, ref_des, problem, branch_resistor, other_resistor)
+
+    assert result_quantity is not None
+    return _computed(
+        solver,
+        ref_des,
+        result_quantity,
+        EpistemicStatus.COMPUTED,
+        "Current divider I_branch = I_total * R_other / (R_branch + R_other) was computed.",
+        branch_resistor,
+        {
+            "total_current": _quantity_payload(total_current),
+            "branch_resistor": _quantity_payload(rb_q),
+            "other_resistor": _quantity_payload(ro_q),
+            "tolerance_range": tol_range,
+            "uncertainty_range": unc_range,
+        },
+        second_component=other_resistor,
+    )

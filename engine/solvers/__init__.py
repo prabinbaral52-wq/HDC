@@ -1,6 +1,7 @@
 from engine.core.schemas import AuditVerdict, EpistemicStatus, Quantity
 from engine.solvers.electrical import (
     SolverResult,
+    solve_current_divider,
     solve_inductor_energy,
     solve_ohm_current,
     solve_ohm_resistance,
@@ -9,6 +10,7 @@ from engine.solvers.electrical import (
     solve_rc_time_constant,
     solve_resistor_power,
     solve_series_resistance,
+    solve_voltage_divider,
 )
 
 __all__ = [
@@ -16,6 +18,7 @@ __all__ = [
     "EpistemicStatus",
     "Quantity",
     "SolverResult",
+    "solve_current_divider",
     "solve_inductor_energy",
     "solve_ohm_current",
     "solve_ohm_resistance",
@@ -24,4 +27,5 @@ __all__ = [
     "solve_rc_time_constant",
     "solve_resistor_power",
     "solve_series_resistance",
+    "solve_voltage_divider",
 ]

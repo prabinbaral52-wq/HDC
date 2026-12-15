@@ -17,7 +17,9 @@ from engine.solvers import (
     solve_ohm_resistance,
     solve_ohm_voltage,
     solve_parallel_resistance,
+    solve_current_divider,
     solve_series_resistance,
+    solve_voltage_divider,
     solve_rc_time_constant,
     solve_resistor_power,
 )
@@ -275,3 +277,61 @@ def test_parallel_resistance_computes_equivalent_and_rejects_nonpositive_bounds(
     )
     bad = solve_parallel_resistance((r1, wide_unc))
     assert bad.status is EpistemicStatus.NOT_MODELED
+
+
+def test_voltage_divider_computes_nominal_and_rejects_invalid_inputs() -> None:
+    vin = Quantity(10.0, "V", tolerance_pct=2, uncertainty_abs=0.1)
+    r_top = _resistor(
+        ref_des="R1",
+        resistance=Quantity(300.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+    )
+    r_bot = _resistor(
+        ref_des="R2",
+        resistance=Quantity(700.0, "ohm", tolerance_pct=1, uncertainty_abs=1.0),
+    )
+
+    res1 = solve_voltage_divider(vin, r_top, r_bot)
+    res2 = solve_voltage_divider(vin, r_top, r_bot)
+    assert res1.status is EpistemicStatus.COMPUTED
+    assert res1.quantity is not None
+    assert res1.quantity.unit == "V"
+    assert res1.quantity.nominal == pytest.approx(7.0)
+    assert res1.result_sha256 == res2.result_sha256
+
+    unmodeled_bot = _resistor(ref_des="R2_OPEN")
+    assert solve_voltage_divider(vin, r_top, unmodeled_bot).status is EpistemicStatus.NOT_MODELED
+
+    wide_unc_bot = _resistor(
+        ref_des="R2_BAD",
+        resistance=Quantity(10.0, "ohm", tolerance_pct=0, uncertainty_abs=20.0),
+    )
+    assert solve_voltage_divider(vin, r_top, wide_unc_bot).status is EpistemicStatus.NOT_MODELED
+
+
+def test_current_divider_computes_branch_current_and_rejects_invalid_inputs() -> None:
+    itot = Quantity(1.2, "A", tolerance_pct=2, uncertainty_abs=0.01)
+    r_branch = _resistor(
+        ref_des="R1",
+        resistance=Quantity(100.0, "ohm", tolerance_pct=1, uncertainty_abs=0.5),
+    )
+    r_other = _resistor(
+        ref_des="R2",
+        resistance=Quantity(300.0, "ohm", tolerance_pct=1, uncertainty_abs=0.5),
+    )
+
+    res1 = solve_current_divider(itot, r_branch, r_other)
+    res2 = solve_current_divider(itot, r_branch, r_other)
+    assert res1.status is EpistemicStatus.COMPUTED
+    assert res1.quantity is not None
+    assert res1.quantity.unit == "A"
+    assert res1.quantity.nominal == pytest.approx(0.9)
+    assert res1.result_sha256 == res2.result_sha256
+
+    unmodeled_branch = _resistor(ref_des="R1_OPEN")
+    assert solve_current_divider(itot, unmodeled_branch, r_other).status is EpistemicStatus.NOT_MODELED
+
+    wide_unc_branch = _resistor(
+        ref_des="R1_BAD",
+        resistance=Quantity(5.0, "ohm", tolerance_pct=0, uncertainty_abs=10.0),
+    )
+    assert solve_current_divider(itot, wide_unc_branch, r_other).status is EpistemicStatus.NOT_MODELED
