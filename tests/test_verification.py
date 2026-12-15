@@ -1091,3 +1091,53 @@ def test_evidence_bundle_record_kinds_and_provenance_hashes() -> None:
     sig1 = [(r.kind, r.target, r.status, tuple(p.source_sha256 for p in r.provenance)) for r in bundle1.records]
     sig2 = [(r.kind, r.target, r.status, tuple(p.source_sha256 for p in r.provenance)) for r in bundle2.records]
     assert sig1 == sig2
+
+
+def test_not_modeled_limit_through_validation_and_evidence_bundle() -> None:
+    from engine.analysis import analyze_design
+    from engine.core.schemas import EpistemicStatus, Quantity
+    from engine.evidence import build_evidence_bundle
+    from engine.models import ComponentModel, ComponentParameter, OperatingLimit
+    from engine.validation import validate_design
+
+    unmodeled_node = ComponentModel(
+        ref_des="UNMODELED_NODE",
+        parameters=(
+            ComponentParameter(
+                "v_sense",
+                Quantity(3.3, "V", tolerance_pct=1, uncertainty_abs=0.01),
+                status=EpistemicStatus.COMPUTED,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                name="v_sense",
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(unmodeled_node, "v_sense", "v_sense")
+    assert verdict.status is EpistemicStatus.NOT_MODELED
+
+    models = (unmodeled_node,)
+    verdicts = (verdict,)
+    solver_results = ()
+
+    analysis = analyze_design(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        target="not_modeled_check",
+    )
+    val = validate_design(models, verdicts, solver_results, analysis, target="not_modeled_check")
+    bundle = build_evidence_bundle(
+        models=models,
+        verdicts=verdicts,
+        solver_results=solver_results,
+        analyses=(analysis,),
+        validations=(val,),
+    )
+
+    assert len(bundle.records) > 0
+    assert any(rec.status is EpistemicStatus.NOT_MODELED for rec in bundle.records)
+    assert not any(rec.status is EpistemicStatus.VIOLATION for rec in bundle.records)
