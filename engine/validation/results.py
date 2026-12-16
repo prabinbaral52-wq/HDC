@@ -275,11 +275,17 @@ def _quantity_payload(quantity: Quantity | None) -> dict[str, object] | None:
     if quantity is None:
         return None
     return {
-        "nominal": quantity.nominal,
-        "tolerance_pct": quantity.tolerance_pct,
-        "uncertainty_abs": quantity.uncertainty_abs,
+        "nominal": _finite_payload_value(quantity.nominal),
+        "tolerance_pct": _finite_payload_value(quantity.tolerance_pct),
+        "uncertainty_abs": _finite_payload_value(quantity.uncertainty_abs),
         "unit": quantity.unit,
     }
+
+
+def _finite_payload_value(value: float | None) -> float | str | None:
+    if value is not None and not isfinite(value):
+        return str(value)
+    return value
 
 
 def _result(

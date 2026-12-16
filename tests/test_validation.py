@@ -4,7 +4,7 @@ import pytest
 
 from engine.analysis import AnalysisResult
 from engine.core.schemas import AuditVerdict, EpistemicStatus, Quantity
-from engine.models import ComponentModel
+from engine.models import ComponentModel, OperatingLimit
 from engine.solvers import SolverResult
 from engine.validation import (
     ValidationResult,
@@ -74,6 +74,72 @@ def test_quantity_validation_keeps_tolerance_and_uncertainty_separate() -> None:
     assert missing.status is EpistemicStatus.NOT_MODELED
     assert any("uncertainty_abs" in reason for reason in missing.reasons)
     assert not any("tolerance_pct" in reason for reason in valid.reasons)
+
+
+def test_zero_boundary_quantity_is_valid_and_repeatable() -> None:
+    quantity = Quantity(0.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0)
+
+    first = validate_quantity(quantity)
+    repeated = validate_quantity(quantity)
+
+    assert first.status is EpistemicStatus.COMPUTED
+    assert first == repeated
+    assert first.validation_id == repeated.validation_id
+
+
+@pytest.mark.parametrize(
+    ("quantity", "reason"),
+    (
+        (Quantity(float("nan"), "V", 0.0, 0.0), "nominal value must be finite"),
+        (Quantity(float("inf"), "V", 0.0, 0.0), "nominal value must be finite"),
+        (Quantity(float("-inf"), "V", 0.0, 0.0), "nominal value must be finite"),
+        (Quantity(1.0, "V", float("nan"), 0.0), "tolerance_pct must be finite"),
+        (Quantity(1.0, "V", float("inf"), 0.0), "tolerance_pct must be finite"),
+        (Quantity(1.0, "V", 0.0, float("-inf")), "uncertainty_abs must be finite"),
+        (Quantity(1.0, "V", -0.1, 0.0), "tolerance_pct must be finite"),
+        (Quantity(1.0, "V", 0.0, -0.1), "uncertainty_abs must be finite"),
+        (Quantity(1.0, "  ", 0.0, 0.0), "unit must not be empty"),
+    ),
+)
+def test_invalid_quantity_values_are_rejected_deterministically(
+    quantity: Quantity,
+    reason: str,
+) -> None:
+    first = validate_quantity(quantity)
+    repeated = validate_quantity(quantity)
+
+    assert first.status is EpistemicStatus.NOT_MODELED
+    assert any(reason in item for item in first.reasons)
+    assert first == repeated
+    assert first.validation_id == repeated.validation_id
+
+
+@pytest.mark.parametrize(
+    ("quantity", "reason"),
+    (
+        (None, "is missing"),
+        (Quantity(1.0, "V"), "tolerance_pct"),
+        (Quantity(1.0, "V", tolerance_pct=0.0), "uncertainty_abs"),
+    ),
+)
+def test_missing_quantity_fields_are_reported(
+    quantity: Quantity | None,
+    reason: str,
+) -> None:
+    result = validate_quantity(quantity)
+
+    assert result.status is EpistemicStatus.NOT_MODELED
+    assert any(reason in item for item in result.reasons)
+
+
+def test_operating_limit_rejects_incompatible_bound_units() -> None:
+    with pytest.raises(ValueError, match="same unit"):
+        OperatingLimit(
+            "supply",
+            minimum=Quantity(1.0, "V"),
+            maximum=Quantity(5.0, "A"),
+            status=EpistemicStatus.COMPUTED,
+        )
 
 
 def test_verdict_solver_and_analysis_validation_outcomes() -> None:
