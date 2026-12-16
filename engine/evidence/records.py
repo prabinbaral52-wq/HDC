@@ -112,6 +112,64 @@ class EvidenceBundle:
             f"bundle:{canonical_sha256(tuple(record.evidence_id for record in records))}",
         )
 
+    @property
+    def dangling_parent_ids(self) -> tuple[str, ...]:
+        """Return sorted parent IDs that do not identify a record in this bundle."""
+        record_ids = {record.evidence_id for record in self.records}
+        return tuple(
+            sorted(
+                {
+                    parent_id
+                    for record in self.records
+                    for provenance in record.provenance
+                    for parent_id in provenance.parent_ids
+                    if parent_id not in record_ids
+                }
+            )
+        )
+
+    def ancestor_records(self, evidence_id: str) -> tuple[EvidenceRecord, ...]:
+        """Return all reachable upstream records, sorted by evidence ID."""
+        records_by_id = {record.evidence_id: record for record in self.records}
+        visited = {evidence_id}
+        pending = [evidence_id]
+        ancestors: dict[str, EvidenceRecord] = {}
+        while pending:
+            current_id = pending.pop()
+            record = records_by_id.get(current_id)
+            if record is None:
+                continue
+            for provenance in record.provenance:
+                for parent_id in provenance.parent_ids:
+                    if parent_id not in visited:
+                        visited.add(parent_id)
+                        parent = records_by_id.get(parent_id)
+                        if parent is not None:
+                            ancestors[parent_id] = parent
+                            pending.append(parent_id)
+        return tuple(ancestors[key] for key in sorted(ancestors))
+
+    def dependent_records(self, evidence_id: str) -> tuple[EvidenceRecord, ...]:
+        """Return all reachable downstream records, sorted by evidence ID."""
+        dependents_by_parent: dict[str, list[EvidenceRecord]] = {}
+        for record in self.records:
+            for provenance in record.provenance:
+                for parent_id in provenance.parent_ids:
+                    dependents_by_parent.setdefault(parent_id, []).append(record)
+
+        visited = {evidence_id}
+        pending = [evidence_id]
+        dependents: dict[str, EvidenceRecord] = {}
+        while pending:
+            current_id = pending.pop()
+            for record in dependents_by_parent.get(current_id, []):
+                record_id = record.evidence_id
+                if record_id not in visited:
+                    visited.add(record_id)
+                    dependents[record_id] = record
+                    pending.append(record_id)
+        return tuple(dependents[key] for key in sorted(dependents))
+
 
 def evidence_from_model(model: ComponentModel) -> EvidenceRecord:
     """Package a component model, including its unmodeled entries and boundaries."""
