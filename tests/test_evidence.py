@@ -18,10 +18,14 @@ from engine.evidence import (
 )
 from engine.models import (
     ComponentModel,
+    ComponentParameter,
     ComponentRating,
+    OperatingLimit,
+    ResistorModel,
 )
-from engine.solvers import SolverResult
-from engine.validation import ValidationResult
+from engine.solvers import SolverResult, solve_resistor_power
+from engine.validation import ValidationResult, validate_verdicts
+from engine.verification import verify_operating_limit
 
 
 def _verdict(check_id: str = "check-1") -> AuditVerdict:
@@ -358,6 +362,93 @@ def test_parent_map_resolves_multihop_links_to_converged_evidence_ids() -> None:
         },
     )
     assert changed.bundle_id != linked.bundle_id
+
+
+def test_end_to_end_pipeline_evidence_bundle_is_deterministic_and_linked() -> None:
+    def run_pipeline(resistance: float) -> EvidenceBundle:
+        resistor = ResistorModel(
+            ref_des="R1",
+            parameters=(
+                ComponentParameter(
+                    "resistance",
+                    Quantity(
+                        resistance,
+                        "ohm",
+                        tolerance_pct=1.0,
+                        uncertainty_abs=1.0,
+                    ),
+                    EpistemicStatus.COMPUTED,
+                ),
+            ),
+            ratings=(
+                ComponentRating(
+                    "power",
+                    Quantity(2.0, "W", tolerance_pct=5.0, uncertainty_abs=0.1),
+                    EpistemicStatus.COMPUTED,
+                ),
+            ),
+            operating_limits=(
+                OperatingLimit(
+                    "resistance",
+                    maximum=Quantity(
+                        1200.0, "ohm", tolerance_pct=0.0, uncertainty_abs=0.0
+                    ),
+                    status=EpistemicStatus.COMPUTED,
+                ),
+            ),
+            datasheet_status=EpistemicStatus.COMPUTED,
+        )
+        solver_result = solve_resistor_power(
+            resistor,
+            Quantity(0.02, "A", tolerance_pct=1.0, uncertainty_abs=0.001),
+        )
+        verdict = verify_operating_limit(resistor, "resistance", "resistance")
+        validation = validate_verdicts((verdict,), target="R1")
+        assert solver_result.status is EpistemicStatus.COMPUTED
+        assert verdict.status is EpistemicStatus.COMPUTED
+        assert validation.status is EpistemicStatus.COMPUTED
+        parent_map = {
+            solver_result.result_sha256: (resistor.model_sha256,),
+            verdict.check_id: (resistor.model_sha256,),
+            validation.validation_id: (verdict.check_id,),
+        }
+
+        return build_evidence_bundle(
+            models=(resistor,),
+            solver_results=(solver_result,),
+            verdicts=(verdict,),
+            validations=(validation,),
+            parent_map=parent_map,
+        )
+
+    bundle = run_pipeline(1000.0)
+    repeated = run_pipeline(1000.0)
+    assert bundle == repeated
+    assert bundle.bundle_id == repeated.bundle_id
+    assert bundle.dangling_parent_ids == ()
+
+    by_kind = {record.kind: record for record in bundle.records}
+    model = by_kind["component_model"]
+    solver = by_kind["solver_result"]
+    verdict = by_kind["verification_verdict"]
+    validation = by_kind["validation_result"]
+    assert solver.provenance[0].parent_ids == (model.evidence_id,)
+    assert verdict.provenance[0].parent_ids == (model.evidence_id,)
+    assert validation.provenance[0].parent_ids == (verdict.evidence_id,)
+    assert bundle.ancestor_records(validation.evidence_id) == tuple(
+        sorted((model, verdict), key=lambda record: record.evidence_id)
+    )
+    assert bundle.dependent_records(model.evidence_id) == tuple(
+        sorted((solver, verdict, validation), key=lambda record: record.evidence_id)
+    )
+
+    changed = run_pipeline(1050.0)
+    changed_by_kind = {record.kind: record for record in changed.records}
+    assert changed_by_kind["component_model"].evidence_id != model.evidence_id
+    assert changed_by_kind["solver_result"].evidence_id != solver.evidence_id
+    assert changed_by_kind["verification_verdict"].evidence_id != verdict.evidence_id
+    assert changed_by_kind["validation_result"].evidence_id != validation.evidence_id
+    assert changed.bundle_id != bundle.bundle_id
 
 
 def test_parent_map_cycles_terminate_deterministically() -> None:
