@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Mapping
 
 from engine.analysis import AnalysisResult
 from engine.core.schemas import (
@@ -171,7 +171,11 @@ class EvidenceBundle:
         return tuple(dependents[key] for key in sorted(dependents))
 
 
-def evidence_from_model(model: ComponentModel) -> EvidenceRecord:
+def evidence_from_model(
+    model: ComponentModel,
+    *,
+    parent_ids: tuple[str, ...] = (),
+) -> EvidenceRecord:
     """Package a component model, including its unmodeled entries and boundaries."""
     details = {
         "component_kind": model.component_kind,
@@ -240,13 +244,17 @@ def evidence_from_model(model: ComponentModel) -> EvidenceRecord:
         summary=f"Component model {model.ref_des} packaged.",
         reasons=tuple(reasons),
         provenance=_source_provenance(
-            "component_model", model.model_sha256, model.model_sha256
+            "component_model", model.model_sha256, model.model_sha256, parent_ids
         ),
         details=details,
     )
 
 
-def evidence_from_verdict(verdict: AuditVerdict) -> EvidenceRecord:
+def evidence_from_verdict(
+    verdict: AuditVerdict,
+    *,
+    parent_ids: tuple[str, ...] = (),
+) -> EvidenceRecord:
     """Package a verification verdict without rewriting its outcome."""
     details = {
         "check_id": verdict.check_id,
@@ -264,13 +272,17 @@ def evidence_from_verdict(verdict: AuditVerdict) -> EvidenceRecord:
         summary=verdict.summary,
         reasons=reasons,
         provenance=_source_provenance(
-            "verification_verdict", verdict.check_id, source_sha256
+            "verification_verdict", verdict.check_id, source_sha256, parent_ids
         ),
         details=details,
     )
 
 
-def evidence_from_solver_result(result: SolverResult) -> EvidenceRecord:
+def evidence_from_solver_result(
+    result: SolverResult,
+    *,
+    parent_ids: tuple[str, ...] = (),
+) -> EvidenceRecord:
     """Package solver output, preserving its quantity and stated limitations."""
     details = {
         "limitations": result.limitations,
@@ -289,13 +301,17 @@ def evidence_from_solver_result(result: SolverResult) -> EvidenceRecord:
         reasons=reasons,
         limitations=result.limitations,
         provenance=_source_provenance(
-            "solver_result", result.result_sha256, result.result_sha256
+            "solver_result", result.result_sha256, result.result_sha256, parent_ids
         ),
         details=details,
     )
 
 
-def evidence_from_analysis(analysis: AnalysisResult) -> EvidenceRecord:
+def evidence_from_analysis(
+    analysis: AnalysisResult,
+    *,
+    parent_ids: tuple[str, ...] = (),
+) -> EvidenceRecord:
     """Package analysis status, reasons, and provenance as supplied."""
     details = {
         "analysis_id": analysis.analysis_id,
@@ -309,13 +325,17 @@ def evidence_from_analysis(analysis: AnalysisResult) -> EvidenceRecord:
         summary=analysis.summary,
         reasons=analysis.reasons,
         provenance=_source_provenance(
-            "analysis_result", analysis.analysis_id, analysis.analysis_id
+            "analysis_result", analysis.analysis_id, analysis.analysis_id, parent_ids
         ),
         details=details,
     )
 
 
-def evidence_from_validation(validation: ValidationResult) -> EvidenceRecord:
+def evidence_from_validation(
+    validation: ValidationResult,
+    *,
+    parent_ids: tuple[str, ...] = (),
+) -> EvidenceRecord:
     """Package validation status, reasons, and provenance as supplied."""
     details = {
         "provenance": validation.provenance,
@@ -329,7 +349,10 @@ def evidence_from_validation(validation: ValidationResult) -> EvidenceRecord:
         summary=validation.summary,
         reasons=validation.reasons,
         provenance=_source_provenance(
-            "validation_result", validation.validation_id, validation.validation_id
+            "validation_result",
+            validation.validation_id,
+            validation.validation_id,
+            parent_ids,
         ),
         details=details,
     )
@@ -347,16 +370,59 @@ def build_evidence_bundle(
     solver_results: tuple[SolverResult, ...] | list[SolverResult] = (),
     analyses: tuple[AnalysisResult, ...] | list[AnalysisResult] = (),
     validations: tuple[ValidationResult, ...] | list[ValidationResult] = (),
+    parent_map: Mapping[str, tuple[str, ...]] | None = None,
 ) -> EvidenceBundle:
-    """Package supplied engine artifacts without inferring absent artifacts."""
-    records = (
-        *(evidence_from_model(model) for model in models),
-        *(evidence_from_verdict(verdict) for verdict in verdicts),
-        *(evidence_from_solver_result(result) for result in solver_results),
-        *(evidence_from_analysis(analysis) for analysis in analyses),
-        *(evidence_from_validation(validation) for validation in validations),
+    """Package supplied artifacts and resolve optional source-ID parent links."""
+    records = tuple(
+        record
+        for record in (
+            *(evidence_from_model(model) for model in models),
+            *(evidence_from_verdict(verdict) for verdict in verdicts),
+            *(evidence_from_solver_result(result) for result in solver_results),
+            *(evidence_from_analysis(analysis) for analysis in analyses),
+            *(evidence_from_validation(validation) for validation in validations),
+        )
     )
-    return EvidenceBundle(records)
+    if not parent_map:
+        return EvidenceBundle(records)
+
+    source_indices = {
+        record.provenance[0].source_id: index
+        for index, record in enumerate(records)
+    }
+    base_ids = tuple(record.evidence_id for record in records)
+    resolving: set[int] = set()
+    resolved: dict[int, EvidenceRecord] = {}
+
+    def resolve(index: int) -> EvidenceRecord:
+        if index in resolved:
+            return resolved[index]
+
+        record = records[index]
+        source_id = record.provenance[0].source_id
+        if index in resolving:
+            return record
+
+        resolving.add(index)
+        parent_ids: list[str] = []
+        for parent_source_id in parent_map.get(source_id, ()):
+            parent_index = source_indices.get(parent_source_id)
+            parent_ids.append(
+                base_ids[parent_index]
+                if parent_index is not None and parent_index in resolving
+                else (
+                    resolve(parent_index).evidence_id
+                    if parent_index is not None
+                    else parent_source_id
+                )
+            )
+        resolving.remove(index)
+
+        provenance = replace(record.provenance[0], parent_ids=tuple(parent_ids))
+        resolved[index] = replace(record, provenance=(provenance,))
+        return resolved[index]
+
+    return EvidenceBundle(tuple(resolve(index) for index in range(len(records))))
 
 
 def _record(
@@ -388,12 +454,14 @@ def _source_provenance(
     source_type: str,
     source_id: str,
     source_sha256: str,
+    parent_ids: tuple[str, ...] = (),
 ) -> tuple[EvidenceProvenance, ...]:
     return (
         EvidenceProvenance(
             source_type=source_type,
             source_id=source_id,
             source_sha256=source_sha256,
+            parent_ids=parent_ids,
         ),
     )
 

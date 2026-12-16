@@ -9,8 +9,11 @@ from engine.evidence import (
     EvidenceProvenance,
     EvidenceRecord,
     build_evidence_bundle,
+    bundle_evidence,
+    evidence_from_analysis,
     evidence_from_model,
     evidence_from_solver_result,
+    evidence_from_validation,
     evidence_from_verdict,
 )
 from engine.models import (
@@ -234,3 +237,148 @@ def test_analysis_and_validation_are_packaged_without_status_rewriting() -> None
         "missing boundary",
         "missing rating",
     }
+
+
+def test_evidence_helpers_default_to_unlinked_provenance() -> None:
+    model = ComponentModel(ref_des="U2")
+    verdict = _verdict()
+    solver = _solver()
+    analysis = AnalysisResult(
+        target="design",
+        status=EpistemicStatus.COMPUTED,
+        summary="Analysis completed.",
+        reasons=(),
+        provenance=(),
+    )
+    validation = ValidationResult(
+        target="design",
+        status=EpistemicStatus.COMPUTED,
+        summary="Validation completed.",
+        reasons=(),
+        provenance=(),
+    )
+    records = (
+        evidence_from_model(model),
+        evidence_from_verdict(verdict),
+        evidence_from_solver_result(solver),
+        evidence_from_analysis(analysis),
+        evidence_from_validation(validation),
+    )
+    assert all(record.provenance[0].parent_ids == () for record in records)
+
+    assert build_evidence_bundle(
+        models=(model,),
+        verdicts=(verdict,),
+        solver_results=(solver,),
+        analyses=(analysis,),
+        validations=(validation,),
+    ) == bundle_evidence(records)
+
+
+def test_explicit_parent_ids_are_normalized_and_rehash_evidence() -> None:
+    model = ComponentModel(ref_des="U2")
+    verdict = _verdict()
+    solver = _solver()
+    analysis = AnalysisResult(
+        target="design",
+        status=EpistemicStatus.COMPUTED,
+        summary="Analysis completed.",
+        reasons=(),
+        provenance=(),
+    )
+    validation = ValidationResult(
+        target="design",
+        status=EpistemicStatus.COMPUTED,
+        summary="Validation completed.",
+        reasons=(),
+        provenance=(),
+    )
+    conversions = (
+        (evidence_from_model, model),
+        (evidence_from_verdict, verdict),
+        (evidence_from_solver_result, solver),
+        (evidence_from_analysis, analysis),
+        (evidence_from_validation, validation),
+    )
+    unlinked = tuple(converter(source) for converter, source in conversions)
+    linked = tuple(
+        converter(source, parent_ids=("z-parent", "a-parent", "z-parent"))
+        for converter, source in conversions
+    )
+
+    for original, record in zip(unlinked, linked):
+        assert record.provenance[0].parent_ids == ("a-parent", "z-parent")
+        assert record.provenance[0].provenance_id != original.provenance[0].provenance_id
+        assert record.evidence_id != original.evidence_id
+    assert bundle_evidence(linked).bundle_id != bundle_evidence(unlinked).bundle_id
+
+
+def test_parent_map_resolves_multihop_links_to_converged_evidence_ids() -> None:
+    model = ComponentModel(ref_des="U2")
+    solver = _solver()
+    validation = ValidationResult(
+        target="design",
+        status=EpistemicStatus.COMPUTED,
+        summary="Validation completed.",
+        reasons=(),
+        provenance=(),
+    )
+    unlinked_model = evidence_from_model(model)
+    unlinked_solver = evidence_from_solver_result(solver)
+    unlinked_validation = evidence_from_validation(validation)
+    parent_map = {
+        solver.result_sha256: (model.model_sha256,),
+        validation.validation_id: (solver.result_sha256,),
+    }
+
+    linked = build_evidence_bundle(
+        models=(model,),
+        solver_results=(solver,),
+        validations=(validation,),
+        parent_map=parent_map,
+    )
+    by_kind = {record.kind: record for record in linked.records}
+    linked_model = by_kind["component_model"]
+    linked_solver = by_kind["solver_result"]
+    linked_validation = by_kind["validation_result"]
+
+    assert linked_solver.provenance[0].parent_ids == (linked_model.evidence_id,)
+    assert linked_validation.provenance[0].parent_ids == (linked_solver.evidence_id,)
+    assert linked_solver.evidence_id != unlinked_solver.evidence_id
+    assert linked_validation.evidence_id != unlinked_validation.evidence_id
+    assert linked_model.evidence_id == unlinked_model.evidence_id
+
+    changed = build_evidence_bundle(
+        models=(model,),
+        solver_results=(solver,),
+        validations=(validation,),
+        parent_map={
+            solver.result_sha256: (model.model_sha256,),
+            validation.validation_id: (model.model_sha256,),
+        },
+    )
+    assert changed.bundle_id != linked.bundle_id
+
+
+def test_parent_map_cycles_terminate_deterministically() -> None:
+    model = ComponentModel(ref_des="U2")
+    solver = _solver()
+    parent_map = {
+        model.model_sha256: (solver.result_sha256,),
+        solver.result_sha256: (model.model_sha256,),
+    }
+
+    first = build_evidence_bundle(
+        models=(model,),
+        solver_results=(solver,),
+        parent_map=parent_map,
+    )
+    second = build_evidence_bundle(
+        models=(model,),
+        solver_results=(solver,),
+        parent_map=parent_map,
+    )
+
+    assert first == second
+    assert len(first.records) == 2
+    assert all(record.provenance[0].parent_ids for record in first.records)
