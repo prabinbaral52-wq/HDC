@@ -7,6 +7,7 @@ from engine.core.schemas import AuditVerdict, EpistemicStatus, Quantity, canonic
 from engine.evidence import (
     EvidenceBundle,
     EvidenceProvenance,
+    EvidenceRecord,
     build_evidence_bundle,
     evidence_from_model,
     evidence_from_solver_result,
@@ -42,6 +43,29 @@ def _solver() -> SolverResult:
     )
 
 
+def _record_with_parents(check_id: str, *parent_ids: str) -> EvidenceRecord:
+    record = evidence_from_verdict(_verdict(check_id))
+    # Graph fixtures need arbitrary IDs (including cycles), independent of the
+    # record's content-derived ID.
+    _set_parent_ids(record, *parent_ids)
+    return record
+
+
+def _set_parent_ids(record: EvidenceRecord, *parent_ids: str) -> None:
+    object.__setattr__(
+        record,
+        "provenance",
+        (
+            EvidenceProvenance(
+                "test",
+                record.evidence_id,
+                record.evidence_id,
+                tuple(parent_ids),
+            ),
+        ),
+    )
+
+
 def test_evidence_records_and_bundle_are_deterministic_and_order_independent() -> None:
     first = _verdict()
     same = _verdict()
@@ -63,6 +87,38 @@ def test_evidence_records_and_bundle_are_deterministic_and_order_independent() -
     assert forward == backward
     assert forward.bundle_id == backward.bundle_id
     assert forward.records == tuple(sorted(records, key=lambda item: item.evidence_id))
+    assert forward.dangling_parent_ids == ()
+
+
+def test_evidence_bundle_reports_sorted_dangling_parent_ids() -> None:
+    record = _record_with_parents("dangling", "missing-z", "missing-a", "missing-z")
+
+    assert EvidenceBundle((record,)).dangling_parent_ids == ("missing-a", "missing-z")
+
+
+def test_evidence_bundle_traverses_multi_hop_ancestors_and_dependents() -> None:
+    root = _record_with_parents("root")
+    middle = _record_with_parents("middle", root.evidence_id)
+    leaf = _record_with_parents("leaf", middle.evidence_id)
+    bundle = EvidenceBundle((leaf, root, middle))
+
+    assert bundle.ancestor_records(leaf.evidence_id) == tuple(
+        sorted((root, middle), key=lambda record: record.evidence_id)
+    )
+    assert bundle.dependent_records(root.evidence_id) == tuple(
+        sorted((middle, leaf), key=lambda record: record.evidence_id)
+    )
+
+
+def test_evidence_bundle_traversal_is_cycle_safe() -> None:
+    first = _record_with_parents("cycle-first")
+    second = _record_with_parents("cycle-second")
+    _set_parent_ids(first, second.evidence_id)
+    _set_parent_ids(second, first.evidence_id)
+    bundle = EvidenceBundle((first, second))
+
+    assert bundle.ancestor_records(first.evidence_id) == (second,)
+    assert bundle.dependent_records(first.evidence_id) == (second,)
 
 
 def test_not_modeled_reasons_ratings_and_limitations_are_preserved() -> None:
