@@ -90,6 +90,43 @@ def test_missing_uncertainty_or_solver_limitation_is_not_modeled() -> None:
     assert any("temperature drift" in reason for reason in limited.reasons)
 
 
+def test_zero_boundary_values_are_valid_and_analysis_is_repeatable() -> None:
+    solver = _solver_result(
+        quantity=Quantity(0.0, "W", tolerance_pct=0.0, uncertainty_abs=0.0)
+    )
+
+    first = analyze_assessments((_verdict(),), (solver,))
+    repeated = analyze_assessments((_verdict(),), (solver,))
+
+    assert first.status is EpistemicStatus.COMPUTED
+    assert first == repeated
+    assert first.analysis_id == repeated.analysis_id
+
+
+@pytest.mark.parametrize(
+    ("quantity", "reason"),
+    (
+        (None, "has no quantity"),
+        (Quantity(1.0, "", tolerance_pct=0.0, uncertainty_abs=0.0), "invalid"),
+        (Quantity(1.0, "W", tolerance_pct=-1.0, uncertainty_abs=0.0), "invalid"),
+        (Quantity(1.0, "W", tolerance_pct=0.0, uncertainty_abs=-1.0), "invalid"),
+        (Quantity(1.0, "W", tolerance_pct=None, uncertainty_abs=0.0), "tolerance_pct"),
+        (Quantity(1.0, "W", tolerance_pct=0.0), "uncertainty_abs"),
+    ),
+)
+def test_invalid_or_missing_solver_fields_are_not_modeled(
+    quantity: Quantity | None,
+    reason: str,
+) -> None:
+    result = analyze_assessments(
+        (_verdict(),),
+        (_solver_result(quantity=quantity),),
+    )
+
+    assert result.status is EpistemicStatus.NOT_MODELED
+    assert any(reason in item for item in result.reasons)
+
+
 def test_design_marks_missing_ratings_and_physical_effects() -> None:
     result = solve_resistor_power(
         ResistorModel(
