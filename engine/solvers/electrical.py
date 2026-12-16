@@ -120,7 +120,7 @@ def solve_resistor_power(
     current_tolerance = _tolerance_range(current)
     resistance_uncertainty = _uncertainty_range(resistance_quantity)
     current_uncertainty = _uncertainty_range(current)
-    nominal = resistance_quantity.nominal * current.nominal**2
+    nominal = resistance_quantity.nominal * current.nominal * current.nominal
     tolerance_range = _product_ranges(
         resistance_tolerance, _square_range(current_tolerance)
     )
@@ -243,7 +243,7 @@ def solve_inductor_energy(
         0.5,
     )
     result_quantity, problem = _derived_quantity(
-        0.5 * inductance.nominal * current.nominal**2,
+        0.5 * inductance.nominal * current.nominal * current.nominal,
         tolerance_range,
         uncertainty_range,
         "J",
@@ -355,8 +355,8 @@ def _uncertainty_range(quantity: Quantity) -> tuple[float, float]:
 def _square_range(bounds: tuple[float, float]) -> tuple[float, float]:
     lower, upper = bounds
     if lower <= 0 <= upper:
-        return (0.0, max(lower**2, upper**2))
-    return (min(lower**2, upper**2), max(lower**2, upper**2))
+        return (0.0, max(lower * lower, upper * upper))
+    return (min(lower * lower, upper * upper), max(lower * lower, upper * upper))
 
 
 def _product_ranges(
@@ -803,11 +803,40 @@ def solve_parallel_resistance(
         # For positive intervals [a, b], reciprocal interval is [1/b, 1/a].
         # Sum of reciprocal intervals is [sum(1/hi), sum(1/lo)], inverted -> [1/sum(1/lo), 1/sum(1/hi)].
 
-    tol_lo = 1.0 / sum(1.0 / _tolerance_range(q)[0] for q in quantities)
-    tol_hi = 1.0 / sum(1.0 / _tolerance_range(q)[1] for q in quantities)
-    unc_lo = 1.0 / sum(1.0 / _uncertainty_range(q)[0] for q in quantities)
-    unc_hi = 1.0 / sum(1.0 / _uncertainty_range(q)[1] for q in quantities)
-    nominal = 1.0 / sum(1.0 / q.nominal for q in quantities)
+    tol_reciprocal_low = sum(
+        1.0 / _tolerance_range(q)[0] for q in quantities
+    )
+    tol_reciprocal_high = sum(
+        1.0 / _tolerance_range(q)[1] for q in quantities
+    )
+    unc_reciprocal_low = sum(
+        1.0 / _uncertainty_range(q)[0] for q in quantities
+    )
+    unc_reciprocal_high = sum(
+        1.0 / _uncertainty_range(q)[1] for q in quantities
+    )
+    nominal_reciprocal = sum(1.0 / q.nominal for q in quantities)
+    if not all(
+        isfinite(value) and value > 0.0
+        for value in (
+            tol_reciprocal_low,
+            tol_reciprocal_high,
+            unc_reciprocal_low,
+            unc_reciprocal_high,
+            nominal_reciprocal,
+        )
+    ):
+        return _not_modeled(
+            solver,
+            ref_des,
+            "Reciprocal resistance sums must be finite and positive.",
+            anchor,
+        )
+    tol_lo = 1.0 / tol_reciprocal_low
+    tol_hi = 1.0 / tol_reciprocal_high
+    unc_lo = 1.0 / unc_reciprocal_low
+    unc_hi = 1.0 / unc_reciprocal_high
+    nominal = 1.0 / nominal_reciprocal
 
     result_quantity, problem = _derived_quantity(
         nominal,
@@ -902,6 +931,18 @@ def solve_voltage_divider(
 
     sum_tol = (rt_tol[0] + rb_tol[0], rt_tol[1] + rb_tol[1])
     sum_unc = (rt_unc[0] + rb_unc[0], rt_unc[1] + rb_unc[1])
+    nominal_resistance_sum = r_top_q.nominal + r_bot_q.nominal
+    if not all(
+        isfinite(value)
+        for value in (*sum_tol, *sum_unc, nominal_resistance_sum)
+    ):
+        return _not_modeled(
+            solver,
+            ref_des,
+            "Total divider resistance bounds must be finite.",
+            resistor_top,
+            resistor_bottom,
+        )
     if sum_tol[0] <= 0.0 or sum_unc[0] <= 0.0:
         return _not_modeled(
             solver,
@@ -916,7 +957,7 @@ def solve_voltage_divider(
 
     tol_range = (v_tol[0] * ratio_tol[0], v_tol[1] * ratio_tol[1])
     unc_range = (v_unc[0] * ratio_unc[0], v_unc[1] * ratio_unc[1])
-    nominal = source_voltage.nominal * (r_bot_q.nominal / (r_top_q.nominal + r_bot_q.nominal))
+    nominal = source_voltage.nominal * (r_bot_q.nominal / nominal_resistance_sum)
 
     result_quantity, problem = _derived_quantity(
         nominal,
@@ -990,6 +1031,18 @@ def solve_current_divider(
 
     sum_tol = (rb_tol[0] + ro_tol[0], rb_tol[1] + ro_tol[1])
     sum_unc = (rb_unc[0] + ro_unc[0], rb_unc[1] + ro_unc[1])
+    nominal_resistance_sum = rb_q.nominal + ro_q.nominal
+    if not all(
+        isfinite(value)
+        for value in (*sum_tol, *sum_unc, nominal_resistance_sum)
+    ):
+        return _not_modeled(
+            solver,
+            ref_des,
+            "Parallel branch resistance bounds must be finite.",
+            branch_resistor,
+            other_resistor,
+        )
     if sum_tol[0] <= 0.0 or sum_unc[0] <= 0.0:
         return _not_modeled(
             solver,
@@ -1004,7 +1057,7 @@ def solve_current_divider(
 
     tol_range = (i_tol[0] * ratio_tol[0], i_tol[1] * ratio_tol[1])
     unc_range = (i_unc[0] * ratio_unc[0], i_unc[1] * ratio_unc[1])
-    nominal = total_current.nominal * (ro_q.nominal / (rb_q.nominal + ro_q.nominal))
+    nominal = total_current.nominal * (ro_q.nominal / nominal_resistance_sum)
 
     result_quantity, problem = _derived_quantity(
         nominal,
