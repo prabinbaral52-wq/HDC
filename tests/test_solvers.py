@@ -398,3 +398,135 @@ def test_solver_unit_mismatches_and_zero_or_negative_boundaries() -> None:
     )
     assert missing_inductor_unc.status is EpistemicStatus.NOT_MODELED
     assert "uncertainty_abs" in missing_inductor_unc.summary
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("field", ["nominal", "tolerance_pct", "uncertainty_abs"])
+def test_ohm_current_rejects_nonfinite_quantity_fields(
+    bad_value: float,
+    field: str,
+) -> None:
+    values = {
+        "nominal": 5.0,
+        "tolerance_pct": 0.0,
+        "uncertainty_abs": 0.0,
+    }
+    values[field] = bad_value
+    result = solve_ohm_current(
+        _resistor(resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0)),
+        Quantity(**values, unit="V"),
+    )
+
+    assert result.status is EpistemicStatus.NOT_MODELED
+    assert "finite" in result.summary.lower()
+
+
+def test_solver_zero_and_exact_rating_boundaries() -> None:
+    resistor = _resistor(
+        resistance=Quantity(2, "ohm", tolerance_pct=0, uncertainty_abs=0),
+        ratings=_power_rating(),
+    )
+    at_power_limit = solve_resistor_power(
+        resistor,
+        Quantity(1, "A", tolerance_pct=0, uncertainty_abs=0),
+    )
+    zero_voltage_with_uncertainty = solve_ohm_current(
+        _resistor(resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0)),
+        Quantity(0, "V", tolerance_pct=0, uncertainty_abs=0.1),
+    )
+    zero_current_voltage = solve_ohm_voltage(
+        _resistor(resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0)),
+        Quantity(0, "A", tolerance_pct=0, uncertainty_abs=0),
+    )
+    zero_current_resistance = solve_ohm_resistance(
+        Quantity(5, "V", tolerance_pct=0, uncertainty_abs=0),
+        Quantity(0, "A", tolerance_pct=0, uncertainty_abs=0),
+    )
+
+    assert at_power_limit.status is EpistemicStatus.COMPUTED
+    assert at_power_limit.quantity is not None
+    assert at_power_limit.quantity.nominal == pytest.approx(2)
+    assert zero_voltage_with_uncertainty.status is EpistemicStatus.COMPUTED
+    assert zero_voltage_with_uncertainty.quantity is not None
+    assert zero_voltage_with_uncertainty.quantity.nominal == 0
+    assert zero_voltage_with_uncertainty.quantity.uncertainty_abs == pytest.approx(0.001)
+    assert zero_current_voltage.status is EpistemicStatus.COMPUTED
+    assert zero_current_voltage.quantity is not None
+    assert zero_current_voltage.quantity.nominal == 0
+    assert zero_current_resistance.status is EpistemicStatus.NOT_MODELED
+
+
+def test_solver_rejects_extreme_intermediate_overflow_deterministically() -> None:
+    large_current = Quantity(1e308, "A", tolerance_pct=0, uncertainty_abs=0)
+    inductor = InductorModel(
+        ref_des="L1",
+        parameters=(
+            ComponentParameter(
+                "inductance",
+                Quantity(1, "H", tolerance_pct=0, uncertainty_abs=0),
+                EpistemicStatus.PROVEN,
+            ),
+        ),
+    )
+    power = solve_resistor_power(
+        _resistor(
+            resistance=Quantity(1, "ohm", tolerance_pct=0, uncertainty_abs=0),
+            ratings=_power_rating(),
+        ),
+        large_current,
+    )
+    energy = solve_inductor_energy(inductor, large_current)
+    tiny_parallel = solve_parallel_resistance(
+        (
+            _resistor(
+                resistance=Quantity(5e-324, "ohm", tolerance_pct=0, uncertainty_abs=0)
+            ),
+        )
+    )
+    huge_top = _resistor(
+        resistance=Quantity(1e308, "ohm", tolerance_pct=0, uncertainty_abs=0)
+    )
+    huge_bottom = _resistor(
+        resistance=Quantity(1e308, "ohm", tolerance_pct=0, uncertainty_abs=0)
+    )
+    voltage_divider = solve_voltage_divider(
+        Quantity(5, "V", tolerance_pct=0, uncertainty_abs=0),
+        huge_top,
+        huge_bottom,
+    )
+    current_divider = solve_current_divider(
+        Quantity(1, "A", tolerance_pct=0, uncertainty_abs=0),
+        huge_top,
+        huge_bottom,
+    )
+
+    for result in (power, energy, tiny_parallel, voltage_divider, current_divider):
+        assert result.status is EpistemicStatus.NOT_MODELED
+        assert result.quantity is None
+
+
+def test_zero_lower_resistance_bound_is_valid_in_series_but_not_parallel() -> None:
+    resistor = _resistor(
+        resistance=Quantity(100, "ohm", tolerance_pct=100, uncertainty_abs=100)
+    )
+
+    series = solve_series_resistance((resistor,))
+    parallel = solve_parallel_resistance((resistor,))
+
+    assert series.status is EpistemicStatus.COMPUTED
+    assert series.quantity is not None
+    assert series.quantity.nominal == pytest.approx(100)
+    assert parallel.status is EpistemicStatus.NOT_MODELED
+
+
+def test_solver_results_are_repeatable_for_boundary_inputs() -> None:
+    resistor = _resistor(
+        resistance=Quantity(100, "ohm", tolerance_pct=0, uncertainty_abs=0)
+    )
+    voltage = Quantity(0, "V", tolerance_pct=0, uncertainty_abs=0)
+
+    first = solve_ohm_current(resistor, voltage)
+    second = solve_ohm_current(resistor, voltage)
+
+    assert first == second
+    assert first.result_sha256 == second.result_sha256
