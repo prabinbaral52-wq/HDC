@@ -2079,3 +2079,109 @@ def test_verdict_flow_to_validation_and_evidence() -> None:
     assert EpistemicStatus.VIOLATION in statuses
     assert EpistemicStatus.NOT_MODELED in statuses
     assert {rec.status for rec in built.records} == statuses
+
+
+@pytest.mark.parametrize(
+    ("nominal", "tolerance_pct", "uncertainty_abs", "minimum", "maximum", "status"),
+    [
+        (0.0, 0.0, 0.0, 0.0, 10.0, EpistemicStatus.PROVEN),
+        (10.0, 0.0, 0.0, 0.0, 10.0, EpistemicStatus.PROVEN),
+        (10.001, 0.0, 0.0, 0.0, 10.0, EpistemicStatus.VIOLATION),
+        (8.0, 25.0, 0.0, 0.0, 10.0, EpistemicStatus.PROVEN),
+        (8.0, 25.1, 0.0, 0.0, 10.0, EpistemicStatus.VIOLATION),
+        (9.0, 0.0, 1.0, 0.0, 10.0, EpistemicStatus.PROVEN),
+        (9.0, 0.0, 1.01, 0.0, 10.0, EpistemicStatus.COMPUTED),
+        (5.0, -0.01, 0.0, 0.0, 10.0, EpistemicStatus.NOT_MODELED),
+        (5.0, 0.0, -0.01, 0.0, 10.0, EpistemicStatus.NOT_MODELED),
+    ],
+)
+def test_operating_limit_inclusive_boundaries_and_overruns(
+    nominal: float,
+    tolerance_pct: float,
+    uncertainty_abs: float,
+    minimum: float,
+    maximum: float,
+    status: EpistemicStatus,
+) -> None:
+    component = _component(
+        parameter=_parameter(
+            nominal=nominal,
+            tolerance_pct=tolerance_pct,
+            uncertainty_abs=uncertainty_abs,
+        ),
+        limit=_limit(minimum=minimum, maximum=maximum),
+    )
+
+    verdict = verify_operating_limit(component, "voltage", "voltage")
+
+    assert verdict.status is status
+    assert verdict == verify_operating_limit(component, "voltage", "voltage")
+
+
+@pytest.mark.parametrize("limit_unit", ["A", "mV"])
+def test_operating_limit_unit_mismatch_is_not_modeled(limit_unit: str) -> None:
+    component = ComponentModel(
+        ref_des="U_UNIT_MISMATCH",
+        parameters=(
+            ComponentParameter(
+                "voltage",
+                Quantity(5.0, "V", tolerance_pct=0.0, uncertainty_abs=0.0),
+                EpistemicStatus.PROVEN,
+            ),
+        ),
+        operating_limits=(
+            OperatingLimit(
+                "voltage",
+                maximum=Quantity(10.0, limit_unit),
+                status=EpistemicStatus.PROVEN,
+            ),
+        ),
+    )
+
+    verdict = verify_operating_limit(component, "voltage", "voltage")
+
+    assert verdict.status is EpistemicStatus.NOT_MODELED
+    assert verdict.summary == "Parameter and operating-limit units do not match."
+    assert verdict == verify_operating_limit(component, "voltage", "voltage")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "is_limit_bound"),
+    [
+        ("nominal", float("nan"), False),
+        ("nominal", float("inf"), False),
+        ("tolerance_pct", float("nan"), False),
+        ("tolerance_pct", float("inf"), False),
+        ("uncertainty_abs", float("nan"), False),
+        ("uncertainty_abs", float("inf"), False),
+        ("minimum", float("nan"), True),
+        ("maximum", float("inf"), True),
+    ],
+)
+def test_non_finite_quantities_are_rejected_before_verification(
+    field: str,
+    value: float,
+    is_limit_bound: bool,
+) -> None:
+    with pytest.raises(ValueError):
+        if is_limit_bound:
+            if field == "minimum":
+                limit = _limit(minimum=value)
+            else:
+                limit = _limit(maximum=value)
+            component = _component(
+                parameter=_parameter(),
+                limit=limit,
+            )
+        else:
+            if field == "nominal":
+                parameter = _parameter(nominal=value)
+            elif field == "tolerance_pct":
+                parameter = _parameter(tolerance_pct=value)
+            else:
+                parameter = _parameter(uncertainty_abs=value)
+            component = _component(
+                parameter=parameter,
+                limit=_limit(),
+            )
+        verify_operating_limit(component, "voltage", "voltage")
